@@ -1,0 +1,147 @@
+---
+import { getCollection } from 'astro:content'
+import { format, parseISO } from 'date-fns'
+import BaseLayout from '../../layouts/BaseLayout.astro'
+import Header from '../../components/layout/Header.astro'
+import Footer from '../../components/layout/Footer.astro'
+import ReplayTimestamp from '../../components/videos/ReplayTimestamp.astro'
+
+export async function getStaticPaths() {
+  return (await getCollection('sermons')).map(({ id, data }) => ({
+    params: { id },
+    props: { service: data },
+  }))
+}
+
+const { id } = Astro.params
+const { title, date, transcript, summary, keyTakeaways, chapters, verses } = Astro.props.service
+---
+
+<BaseLayout title={title} description={summary}>
+  <Header slot="header" />
+
+  <article class="mx-auto max-w-6xl px-6 pt-28 pb-24" id="service">
+    <p class="mb-3 text-xs font-semibold tracking-widest text-accent uppercase">
+      <a href="/videos" class="hover:underline">Messages</a>
+      <span aria-hidden="true" class="mx-2">/</span>
+      <time datetime={date}>{format(parseISO(date), 'EEEE, MMMM d, yyyy')}</time>
+    </p>
+    <h1 class="mb-8 text-3xl md:text-4xl">{title}</h1>
+
+    <div class="grid items-start gap-8 md:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+      <div>
+        <iframe
+          id="replay"
+          src={`https://www.youtube.com/embed/${id}?enablejsapi=1&playsinline=1`}
+          title={`Replay of ${title}`}
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+          allowfullscreen
+          class="aspect-video min-h-[200px] w-full scroll-mt-24 rounded-xl border border-border-default"
+        ></iframe>
+        <h2 class="mt-6 mb-2 text-2xl">About the message</h2>
+        <p class="mb-3 text-xs text-text-muted">AI-assisted notes</p>
+        <p class="leading-relaxed">{summary}</p>
+
+        <h2 class="mt-5 mb-2 text-xl">Key takeaways</h2>
+        <ul class="list-disc space-y-2 pl-5 leading-relaxed">
+          {keyTakeaways.map((takeaway) => <li>{takeaway}</li>)}
+        </ul>
+      </div>
+
+      <aside>
+        <h2 class="mb-3 text-2xl">Chapters</h2>
+        <ul>
+          {chapters.map(({ seconds, title }) => (
+            <li class="border-t border-border-default">
+              <ReplayTimestamp seconds={seconds} class="flex w-full gap-3 py-3">{title}</ReplayTimestamp>
+            </li>
+          ))}
+        </ul>
+
+        {verses.length > 0 && (
+          <section class="mt-6">
+            <h2 class="mb-3 text-2xl">Scripture</h2>
+            <ul>
+              {verses.map(({ seconds, reference, translation }) => (
+                <li class="border-t border-border-default">
+                  <ReplayTimestamp seconds={seconds} class="flex w-full gap-3 py-3">
+                    {reference}{translation && ` (${translation})`}
+                  </ReplayTimestamp>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </aside>
+    </div>
+
+    <details class="mt-8 border-y border-border-default">
+      <summary class="cursor-pointer py-4 text-accent">Read transcript</summary>
+      <p class="mb-4 text-xs text-text-muted">Automated captions from YouTube</p>
+      <ul class="mb-4 space-y-3">
+        {transcript.map(({ seconds, text }) => (
+          <li class="flex items-baseline gap-3">
+            <ReplayTimestamp seconds={seconds}>
+              <span class="sr-only"> Seek to this caption</span>
+            </ReplayTimestamp>
+            <span class="leading-relaxed">{text}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  </article>
+
+  <Footer slot="footer" />
+</BaseLayout>
+
+<script>
+  interface Player {
+    seekTo(seconds: number, allowSeekAhead: boolean): void
+    playVideo(): void
+  }
+
+  const youtube = window as Window & {
+    onYouTubeIframeAPIReady: () => void
+    YT: {
+      Player: new (iframe: string, options: {
+        events: { onReady(event: { target: Player }): void }
+      }) => Player
+    }
+  }
+
+  const replay = document.getElementById('replay')
+  let player: Player | undefined
+  let pending: number | undefined
+
+  function seek(seconds: number) {
+    if (player) {
+      player.seekTo(seconds, true)
+      player.playVideo()
+    } else {
+      pending = seconds
+    }
+  }
+
+  document.getElementById('service')?.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-seek]')
+    if (button) {
+      seek(Number(button.dataset.seek))
+      replay?.scrollIntoView({ block: 'nearest' })
+    }
+  })
+
+  youtube.onYouTubeIframeAPIReady = () => {
+    new youtube.YT.Player('replay', {
+      events: {
+        onReady({ target }) {
+          player = target
+          if (pending !== undefined) seek(pending)
+        },
+      },
+    })
+  }
+
+  const api = document.createElement('script')
+  api.src = 'https://www.youtube.com/iframe_api'
+  document.head.append(api)
+</script>
