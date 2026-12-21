@@ -1,6 +1,6 @@
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
-import { sermon } from '../src/sermon.ts'
+import { sermon } from '../src/content/sermons/schema.ts'
 
 interface Video {
   id: string

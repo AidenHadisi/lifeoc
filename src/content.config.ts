@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { defineCollection, z } from 'astro:content'
-import { sermon } from './sermon'
+import { sermon } from './content/sermons/schema'
 
 const service = z.object({
   id: z.string().regex(/^[\w-]{11}$/),
