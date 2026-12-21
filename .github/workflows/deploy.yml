@@ -6,8 +6,6 @@ on:
     branches:
       - main
   schedule:
-    - cron: '17 19 * * 0'
-      timezone: America/Los_Angeles
     - cron: '17 8 * * 1'
       timezone: America/Los_Angeles
 
@@ -43,19 +41,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Prepare services
+      - name: Prepare Sunday services
         if: vars.SERMONS_ENABLED == 'true'
         run: node scripts/sermons.ts
         env:
           SERMONS_ENABLED: ${{ vars.SERMONS_ENABLED }}
-          SERMONS_SCHEDULE: ${{ github.event.schedule }}
           GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
           PUBLIC_GOOGLE_API_KEY: ${{ secrets.PUBLIC_GOOGLE_API_KEY }}
           PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-          OPENAI_API_KEY: ${{ github.event_name == 'schedule' && secrets.OPENAI_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ github.event_name == 'schedule' && secrets.GEMINI_API_KEY || '' }}
 
       - name: Build
         run: pnpm build
@@ -65,7 +59,7 @@ jobs:
           PUBLIC_GOOGLE_CALENDAR_ID: ${{ secrets.PUBLIC_GOOGLE_CALENDAR_ID }}
           PUBLIC_FORMSPREE_ENDPOINT: ${{ secrets.PUBLIC_FORMSPREE_ENDPOINT }}
 
-      - name: Save new sermon notes
+      - name: Save new service
         if: github.event_name == 'schedule'
         run: |
           while IFS= read -r file; do

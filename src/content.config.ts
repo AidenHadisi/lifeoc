@@ -7,11 +7,11 @@ const service = z.object({
   id: z.string().regex(/^[\w-]{11}$/),
   title: z.string(),
   date: z.string(),
-  transcript: z.array(z.object({ seconds: timestamp, text: z.string() })),
 })
 
 const sermons = defineCollection({
   schema: service.omit({ id: true }).extend({
+    transcript: z.array(z.object({ seconds: timestamp, text: z.string() })),
     summary: z.string(),
     keyTakeaways: z.array(z.string()),
     chapters: z.array(z.object({ seconds: timestamp, title: z.string() })),

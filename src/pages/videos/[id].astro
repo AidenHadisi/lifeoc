@@ -77,12 +77,12 @@ const { title, date, transcript, summary, keyTakeaways, chapters, verses } = Ast
 
     <details class="mt-8 border-y border-border-default">
       <summary class="cursor-pointer py-4 text-accent">Read transcript</summary>
-      <p class="mb-4 text-xs text-text-muted">Automated captions from YouTube</p>
+      <p class="mb-4 text-xs text-text-muted">AI-generated transcript · Gemini Helium</p>
       <ul class="mb-4 space-y-3">
         {transcript.map(({ seconds, text }) => (
           <li class="flex items-baseline gap-3">
             <ReplayTimestamp seconds={seconds}>
-              <span class="sr-only"> Seek to this caption</span>
+              <span class="sr-only"> Seek to this passage</span>
             </ReplayTimestamp>
             <span class="leading-relaxed">{text}</span>
           </li>
