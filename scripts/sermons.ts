@@ -3,7 +3,7 @@ import { basename } from 'node:path'
 
 interface Video {
   id: string
-  snippet: { channelId: string; title: string }
+  snippet: { channelId: string; title: string; publishedAt: string; liveBroadcastContent: string }
   status: { privacyStatus: string; uploadStatus: string; embeddable: boolean }
   contentDetails: { duration: string }
   liveStreamingDetails?: { actualStartTime?: string; actualEndTime?: string }
@@ -20,6 +20,20 @@ interface Service {
 const servicesDir = 'src/content/sermons'
 const pacific = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', dateStyle: 'short' })
 const videoId = /^[\w-]{11}$/
+
+export function youtubeId(input: string) {
+  const url = new URL(input)
+  let id: string | null = null
+  if (url.hostname === 'youtu.be') {
+    id = url.pathname.slice(1)
+  } else if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)) {
+    id = url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/live\/([\w-]+)\/?$/)?.[1] ?? null
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || !id || !videoId.test(id)) {
+    throw new Error('Enter a YouTube watch, live or youtu.be URL')
+  }
+  return id
+}
 
 export function sunday(createdAt: string) {
   const date = new Date(pacific.format(new Date(createdAt)) + 'T00:00:00Z')
@@ -185,7 +199,13 @@ export async function prepareServices() {
   const services: { id: string; title: string; date: string }[] = []
   if (process.env.SERMONS_ENABLED === 'true') {
     let replay: Video | undefined
-    if (process.env.GITHUB_EVENT_NAME === 'schedule') {
+    const manual = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
+    if (manual) {
+      const id = youtubeId(env('YOUTUBE_URL'))
+      const [video] = await videos([id])
+      if (video?.id !== id) throw new Error('YouTube video not found')
+      replay = video
+    } else if (process.env.GITHUB_EVENT_NAME === 'schedule') {
       const { created_at } = await (await request(
         `https://api.github.com/repos/${env('GITHUB_REPOSITORY')}/actions/runs/${env('GITHUB_RUN_ID')}`,
         { headers: { Authorization: `Bearer ${env('GH_TOKEN')}` } },
@@ -198,22 +218,24 @@ export async function prepareServices() {
     if (replay) archive.push(replay)
     for (const video of archive) {
       const { id, snippet, status, liveStreamingDetails } = video
-      const start = liveStreamingDetails?.actualStartTime
+      const start = liveStreamingDetails ? liveStreamingDetails.actualStartTime : snippet.publishedAt
       if (!videoId.test(id) || snippet.channelId !== env('PUBLIC_YOUTUBE_CHANNEL_ID') ||
         status.privacyStatus !== 'public' || !status.embeddable || status.uploadStatus !== 'processed' ||
-        !start || !liveStreamingDetails.actualEndTime) {
-        if (id === replay?.id) throw new Error('Sunday replay is unavailable')
+        !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
+        if (id === replay?.id) throw new Error('Service unavailable. Choose a public, processed, embeddable Life OC video.')
         continue
       }
 
       const duration = durationSeconds(video)
       const path = `${servicesDir}/${id}.json`
       const saved = ids.includes(id)
-      const service = saved ? JSON.parse(readFileSync(path, 'utf8')) : await generateService(id)
+      const regenerate = manual && id === replay?.id && process.env.REGENERATE === 'true'
+      const generate = !saved || regenerate
+      const service = generate ? await generateService(id) : JSON.parse(readFileSync(path, 'utf8'))
       validateService(service, duration)
-      if (!saved) {
+      if (generate) {
         mkdirSync(servicesDir, { recursive: true })
-        writeFileSync(path, JSON.stringify(service, null, 2) + '\n', { flag: 'wx' })
+        writeFileSync(path, JSON.stringify(service, null, 2) + '\n', { flag: saved ? 'w' : 'wx' })
       }
       services.push({ id, title: snippet.title, date: pacific.format(new Date(start)) })
     }

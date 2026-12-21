@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { prepareServices, sunday, validateService } from './sermons.ts'
+import { prepareServices, sunday, validateService, youtubeId } from './sermons.ts'
 
 const service = {
   summary: 'A service about patience.',
@@ -127,4 +127,77 @@ test('Monday processes one public replay, saves validated Helium results and reu
   broadcasts = []
   await prepareServices()
   assert.equal(readFileSync(servicesPath, 'utf8'), '[]')
+})
+
+test('manual URLs accept YouTube watch, live and share links only', () => {
+  assert.equal(youtubeId('https://www.youtube.com/watch?t=4&v=jmGdqWNyk1g'), 'jmGdqWNyk1g')
+  assert.equal(youtubeId('https://youtube.com/live/jmGdqWNyk1g?si=abc'), 'jmGdqWNyk1g')
+  assert.equal(youtubeId('https://youtu.be/jmGdqWNyk1g?t=12'), 'jmGdqWNyk1g')
+  for (const invalid of ['https://youtube.com.example.org/watch?v=jmGdqWNyk1g', 'https://youtu.be/short', 'https://youtube.com/watch', 'invalid']) {
+    assert.throws(() => youtubeId(invalid))
+  }
+})
+
+test('manual generation verifies ownership, skips duplicates and replaces only the selected service', async t => {
+  const cwd = process.cwd()
+  const previousEnv = process.env
+  const dir = mkdtempSync(join(tmpdir(), 'manual-sermon-'))
+  process.chdir(dir)
+  t.after(() => {
+    process.chdir(cwd)
+    process.env = previousEnv
+    rmSync(dir, { recursive: true })
+  })
+  process.env = {
+    SERMONS_ENABLED: 'true',
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    YOUTUBE_URL: 'https://youtu.be/jmGdqWNyk1g',
+    PUBLIC_YOUTUBE_CHANNEL_ID: 'church',
+    PUBLIC_GOOGLE_API_KEY: 'mock',
+    GEMINI_API_KEY: 'mock',
+    REGENERATE: 'false',
+  }
+  let channelId = 'other'
+  let calls = 0
+  let complete = true
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    const { hostname, pathname, searchParams } = new URL(url)
+    if (hostname === 'generativelanguage.googleapis.com') {
+      calls++
+      const prompt = JSON.parse(String(init?.body)).contents[0].parts[0]
+      assert.equal(prompt.file_data.file_uri, 'https://www.youtube.com/watch?v=jmGdqWNyk1g')
+      const text = JSON.stringify({ ...service, summary: 'Version ' + calls })
+      return Response.json([{ candidates: [{ finishReason: complete ? 'STOP' : 'MAX_TOKENS', content: { parts: [{ text }] } }] }])
+    }
+    assert.equal(pathname, '/youtube/v3/videos')
+    return Response.json({ items: searchParams.get('id')?.split(',').map(id => ({
+      id,
+      snippet: { channelId, title: 'Special service', publishedAt: '2026-12-17T02:00:00Z', liveBroadcastContent: 'none' },
+      status: { privacyStatus: 'public', embeddable: true, uploadStatus: 'processed' },
+      contentDetails: { duration: 'PT10M' },
+    })) })
+  })
+
+  await assert.rejects(prepareServices(), /unavailable/)
+  assert.equal(calls, 0)
+  channelId = 'church'
+  await prepareServices()
+  const path = 'src/content/sermons/jmGdqWNyk1g.json'
+  const original = readFileSync(path, 'utf8')
+  assert.equal(JSON.parse(original).summary, 'Version 1')
+  assert.equal(JSON.parse(readFileSync('.astro/services.json', 'utf8'))[0].date, '2026-12-16')
+  await prepareServices()
+  assert.equal(calls, 1)
+
+  const other = 'src/content/sermons/sunday00001.json'
+  writeFileSync(other, original)
+  process.env.REGENERATE = 'true'
+  complete = false
+  await assert.rejects(prepareServices(), /did not finish/)
+  assert.equal(readFileSync(path, 'utf8'), original)
+  complete = true
+  await prepareServices()
+  assert.equal(calls, 3)
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).summary, 'Version 3')
+  assert.equal(readFileSync(other, 'utf8'), original)
 })

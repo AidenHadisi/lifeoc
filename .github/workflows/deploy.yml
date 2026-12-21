@@ -5,6 +5,16 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      youtube_url:
+        description: YouTube URL of the Life OC service
+        type: string
+        required: true
+      regenerate:
+        description: Regenerate existing sermon
+        type: boolean
+        default: false
   schedule:
     - cron: '17 8 * * 1'
       timezone: America/Los_Angeles
@@ -41,15 +51,17 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Prepare Sunday services
+      - name: Prepare services
         if: vars.SERMONS_ENABLED == 'true'
         run: node scripts/sermons.ts
         env:
           SERMONS_ENABLED: ${{ vars.SERMONS_ENABLED }}
+          YOUTUBE_URL: ${{ inputs.youtube_url }}
+          REGENERATE: ${{ inputs.regenerate }}
           GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
           PUBLIC_GOOGLE_API_KEY: ${{ secrets.PUBLIC_GOOGLE_API_KEY }}
           PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
-          GEMINI_API_KEY: ${{ github.event_name == 'schedule' && secrets.GEMINI_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ github.event_name != 'push' && secrets.GEMINI_API_KEY || '' }}
 
       - name: Build
         run: pnpm build
@@ -59,16 +71,16 @@ jobs:
           PUBLIC_GOOGLE_CALENDAR_ID: ${{ secrets.PUBLIC_GOOGLE_CALENDAR_ID }}
           PUBLIC_FORMSPREE_ENDPOINT: ${{ secrets.PUBLIC_FORMSPREE_ENDPOINT }}
 
-      - name: Save new service
-        if: github.event_name == 'schedule'
+      - name: Save generated service
+        if: github.event_name != 'push'
         run: |
           while IFS= read -r file; do
             id=$(basename "$file" .json)
             test -s "dist/videos/$id/index.html"
             git add -- "$file"
-          done < <(git ls-files --others --exclude-standard -- 'src/content/sermons/*.json')
+          done < <(git ls-files --modified --others --exclude-standard -- 'src/content/sermons/*.json')
           if ! git diff --cached --quiet; then
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish Sunday service"
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish service"
             git push origin HEAD:main
           fi
 
