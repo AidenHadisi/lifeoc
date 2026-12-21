@@ -1,5 +1,6 @@
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
+import { sermon } from '../src/sermon.ts'
 
 interface Video {
   id: string
@@ -7,14 +8,6 @@ interface Video {
   status: { privacyStatus: string; uploadStatus: string; embeddable: boolean }
   contentDetails: { duration: string }
   liveStreamingDetails?: { actualStartTime?: string; actualEndTime?: string }
-}
-
-interface Service {
-  transcript: { seconds: number; text: string }[]
-  summary: string
-  keyTakeaways: string[]
-  chapters: { seconds: number; title: string }[]
-  verses: { seconds: number; reference: string; translation: string | null }[]
 }
 
 const servicesDir = 'src/content/sermons'
@@ -49,7 +42,7 @@ async function request(url: string | URL, init?: RequestInit) {
     const { hostname, pathname } = new URL(url)
     throw new Error(`${hostname}${pathname} returned HTTP ${response.status}`)
   }
-  return response
+  return response.json()
 }
 
 function env(name: string) {
@@ -67,10 +60,10 @@ async function youtube(path: string, params: Record<string, string>) {
 async function videos(ids: string[]) {
   const results: Video[] = []
   for (let i = 0; i < ids.length; i += 50) {
-    const { items } = await (await youtube('videos', {
+    const { items } = await youtube('videos', {
       part: 'snippet,status,contentDetails,liveStreamingDetails',
       id: ids.slice(i, i + 50).join(','),
-    })).json()
+    })
     results.push(...items)
   }
   return results
@@ -80,7 +73,7 @@ async function findReplay(date: string) {
   const ids = new Set<string>()
   let pageToken: string | undefined
   do {
-    const page = await (await youtube('search', {
+    const page = await youtube('search', {
       part: 'snippet',
       fields: 'nextPageToken,items(id/videoId)',
       type: 'video',
@@ -89,7 +82,7 @@ async function findReplay(date: string) {
       maxResults: '50',
       channelId: env('PUBLIC_YOUTUBE_CHANNEL_ID'),
       ...(pageToken && { pageToken }),
-    })).json()
+    })
     for (const item of page.items) ids.add(item.id.videoId)
     pageToken = page.nextPageToken
   } while (pageToken)
@@ -100,6 +93,24 @@ async function findReplay(date: string) {
   )
   if (matches.length > 1) throw new Error(`Multiple completed broadcasts match Pacific Sunday ${date}`)
   return matches[0]
+}
+
+async function selectReplay(event: string | undefined) {
+  if (event === 'workflow_dispatch') {
+    const id = youtubeId(env('YOUTUBE_URL'))
+    const [video] = await videos([id])
+    if (video?.id !== id) throw new Error('YouTube video not found')
+    return video
+  }
+  if (event === 'schedule') {
+    const { created_at } = await request(
+      `https://api.github.com/repos/${env('GITHUB_REPOSITORY')}/actions/runs/${env('GITHUB_RUN_ID')}`,
+      { headers: { Authorization: `Bearer ${env('GH_TOKEN')}` } },
+    )
+    const replay = await findReplay(sunday(created_at))
+    if (!replay) throw new Error('Sunday replay is missing')
+    return replay
+  }
 }
 
 function durationSeconds(video: Video) {
@@ -113,12 +124,19 @@ function objectSchema(properties: Record<string, unknown>) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
 }
 
-export function validateService(service: Service, duration: number) {
-  const nonempty = (value: unknown) => typeof value === 'string' && Boolean(value.trim())
-  if (!nonempty(service?.summary) || !Array.isArray(service.keyTakeaways) ||
-    !service.keyTakeaways.length || !service.keyTakeaways.every(nonempty) ||
-    !Array.isArray(service.transcript) || !service.transcript.length ||
-    !Array.isArray(service.chapters) || !service.chapters.length || !Array.isArray(service.verses)) {
+export function validateService(input: unknown, duration: number) {
+  const result = sermon.safeParse(input)
+  if (!result.success) {
+    const { path } = result.error.issues[0]
+    if (path[2] === 'seconds') throw new Error('Invalid or out-of-order replay timestamp')
+    if (path.length > 2) throw new Error('Empty transcript, chapter or scripture entry')
+    throw new Error('Incomplete Sunday service')
+  }
+
+  const service = result.data
+  const nonempty = (value: string) => Boolean(value.trim())
+  if (!nonempty(service.summary) || !service.keyTakeaways.length || !service.keyTakeaways.every(nonempty) ||
+    !service.transcript.length || !service.chapters.length) {
     throw new Error('Incomplete Sunday service')
   }
 
@@ -126,7 +144,7 @@ export function validateService(service: Service, duration: number) {
     let previous = -1
     for (const { seconds } of entries) {
       // Multiple passages can be cited together.
-      if (!Number.isInteger(seconds) || seconds < 0 || seconds >= duration ||
+      if (!Number.isInteger(seconds) || seconds >= duration ||
         seconds < previous || (seconds === previous && entries !== service.verses)) {
         throw new Error('Invalid or out-of-order replay timestamp')
       }
@@ -141,7 +159,7 @@ export function validateService(service: Service, duration: number) {
   }
 }
 
-async function generateService(id: string): Promise<Service> {
+async function generateService(id: string): Promise<unknown> {
   const text = { type: 'string' }
   const seconds = { type: 'integer' }
   const schema = objectSchema({
@@ -155,7 +173,13 @@ async function generateService(id: string): Promise<Service> {
     },
   })
 
-  const response = await request('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent', {
+  // Without alt=sse the streamed response is a JSON array of chunks.
+  const chunks: {
+    candidates?: {
+      finishReason?: string
+      content?: { parts?: { thought?: boolean; text?: string }[] }
+    }[]
+  }[] = await request('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent', {
     method: 'POST',
     headers: { 'x-goog-api-key': env('GEMINI_API_KEY'), 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -175,13 +199,6 @@ If unable to access the replay, return empty arrays and explain in summary.` },
     }),
   })
 
-  // Without alt=sse the streamed response is a JSON array of chunks.
-  const chunks: {
-    candidates?: {
-      finishReason?: string
-      content?: { parts?: { thought?: boolean; text?: string }[] }
-    }[]
-  }[] = await response.json()
   if (chunks.at(-1)?.candidates?.[0]?.finishReason !== 'STOP') {
     throw new Error('Helium did not finish the service')
   }
@@ -198,22 +215,8 @@ export async function prepareServices() {
   const ids = globSync(`${servicesDir}/*.json`).map(path => basename(path, '.json')).filter(id => videoId.test(id))
   const services: { id: string; title: string; date: string }[] = []
   if (process.env.SERMONS_ENABLED === 'true') {
-    let replay: Video | undefined
-    const manual = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'
-    if (manual) {
-      const id = youtubeId(env('YOUTUBE_URL'))
-      const [video] = await videos([id])
-      if (video?.id !== id) throw new Error('YouTube video not found')
-      replay = video
-    } else if (process.env.GITHUB_EVENT_NAME === 'schedule') {
-      const { created_at } = await (await request(
-        `https://api.github.com/repos/${env('GITHUB_REPOSITORY')}/actions/runs/${env('GITHUB_RUN_ID')}`,
-        { headers: { Authorization: `Bearer ${env('GH_TOKEN')}` } },
-      )).json()
-      replay = await findReplay(sunday(created_at))
-      if (!replay) throw new Error('Sunday replay is missing')
-    }
-
+    const event = process.env.GITHUB_EVENT_NAME
+    const replay = await selectReplay(event)
     const archive = await videos(ids.filter(id => id !== replay?.id))
     if (replay) archive.push(replay)
     for (const video of archive) {
@@ -229,9 +232,9 @@ export async function prepareServices() {
       const duration = durationSeconds(video)
       const path = `${servicesDir}/${id}.json`
       const saved = ids.includes(id)
-      const regenerate = manual && id === replay?.id && process.env.REGENERATE === 'true'
+      const regenerate = event === 'workflow_dispatch' && id === replay?.id && process.env.REGENERATE === 'true'
       const generate = !saved || regenerate
-      const service = generate ? await generateService(id) : JSON.parse(readFileSync(path, 'utf8'))
+      const service: unknown = generate ? await generateService(id) : JSON.parse(readFileSync(path, 'utf8'))
       validateService(service, duration)
       if (generate) {
         mkdirSync(servicesDir, { recursive: true })

@@ -5,9 +5,9 @@ import { format, parseISO } from 'date-fns'
 import { useYouTube } from '../../composables/useYouTube'
 import type { YouTubeVideo } from '../../composables/useYouTube'
 
-defineProps<{ serviceDates: Record<string, string> }>()
+const props = defineProps<{ serviceDates: Record<string, string> }>()
 
-const { videos, loading, error, fetchVideos } = useYouTube()
+const { videos, loading, error, fetchVideos } = useYouTube(props)
 
 const activeVideo = ref<YouTubeVideo | null>(null)
 
@@ -59,12 +59,12 @@ onUnmounted(() => {
     <!-- Grid -->
     <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
       <component
-        :is="serviceDates[video.id] ? 'a' : 'button'"
+        :is="video.replayHref ? 'a' : 'button'"
         v-for="video in videos"
         :key="video.id"
         class="card group block overflow-hidden text-left cursor-pointer"
-        :href="serviceDates[video.id] ? `/videos/${video.id}` : undefined"
-        @click="serviceDates[video.id] || openVideo(video)"
+        :href="video.replayHref"
+        @click="video.replayHref || openVideo(video)"
       >
         <div class="relative aspect-video overflow-hidden">
           <img
@@ -83,7 +83,7 @@ onUnmounted(() => {
         </div>
         <div class="p-4">
           <p class="text-accent text-xs font-medium mb-1">
-            {{ (serviceDates[video.id] || video.publishedAt) ? format(parseISO(serviceDates[video.id] || video.publishedAt), 'MMM d, yyyy') : '' }}
+            {{ video.displayDate ? format(parseISO(video.displayDate), 'MMM d, yyyy') : '' }}
           </p>
           <h3 class="font-display text-text-primary text-base leading-snug line-clamp-2 group-hover:text-accent transition-colors duration-150">
             {{ video.title }}

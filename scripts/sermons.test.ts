@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { prepareServices, sunday, validateService, youtubeId } from './sermons.ts'
 
 const service = {
@@ -36,7 +36,14 @@ test('empty, unordered or out-of-range results cannot publish', () => {
   ]) assert.throws(() => validateService({ ...service, ...invalid }, 5))
 })
 
-test('Monday processes one public replay, saves validated Helium results and reuses them on retries and pushes', async t => {
+const mockEnv = {
+  SERMONS_ENABLED: 'true',
+  GEMINI_API_KEY: 'mock',
+  PUBLIC_GOOGLE_API_KEY: 'mock',
+  PUBLIC_YOUTUBE_CHANNEL_ID: 'channel',
+}
+
+function setupPipeline(t: TestContext) {
   const cwd = process.cwd()
   const dir = mkdtempSync(join(tmpdir(), 'sermons-'))
   const previousEnv = process.env
@@ -47,11 +54,15 @@ test('Monday processes one public replay, saves validated Helium results and reu
     rmSync(dir, { recursive: true })
   })
   process.env = {}
+}
+
+test('Monday processes one public replay, saves validated Helium results and reuses them on retries and pushes', async t => {
+  setupPipeline(t)
   const servicesPath = '.astro/services.json'
   const path = 'src/content/sermons/sunday00001.json'
   const replay = {
     id: 'sunday00001',
-    snippet: { channelId: 'channel', title: 'Sunday replay' },
+    snippet: { channelId: mockEnv.PUBLIC_YOUTUBE_CHANNEL_ID, title: 'Sunday replay' },
     status: { privacyStatus: 'public', embeddable: true, uploadStatus: 'processed' },
     contentDetails: { duration: 'PT10S' },
     liveStreamingDetails: { actualStartTime: '2026-12-07T05:00:00Z', actualEndTime: '2026-12-07T05:00:10Z' },
@@ -87,16 +98,13 @@ test('Monday processes one public replay, saves validated Helium results and reu
 
   await prepareServices()
   assert.equal(readFileSync(servicesPath, 'utf8'), '[]')
-  Object.assign(process.env, {
-    SERMONS_ENABLED: 'true',
+  process.env = {
+    ...mockEnv,
     GITHUB_EVENT_NAME: 'schedule',
     GITHUB_REPOSITORY: 'org/repo',
     GITHUB_RUN_ID: '123',
     GH_TOKEN: 'mock',
-    GEMINI_API_KEY: 'mock',
-    PUBLIC_GOOGLE_API_KEY: 'mock',
-    PUBLIC_YOUTUBE_CHANNEL_ID: 'channel',
-  })
+  }
 
   broadcasts = []
   await assert.rejects(prepareServices(), /missing/)
@@ -139,23 +147,20 @@ test('manual URLs accept YouTube watch, live and share links only', () => {
 })
 
 test('manual generation verifies ownership, skips duplicates and replaces only the selected service', async t => {
-  const cwd = process.cwd()
-  const previousEnv = process.env
-  const dir = mkdtempSync(join(tmpdir(), 'manual-sermon-'))
-  process.chdir(dir)
-  t.after(() => {
-    process.chdir(cwd)
-    process.env = previousEnv
-    rmSync(dir, { recursive: true })
-  })
+  setupPipeline(t)
   process.env = {
-    SERMONS_ENABLED: 'true',
+    ...mockEnv,
     GITHUB_EVENT_NAME: 'workflow_dispatch',
     YOUTUBE_URL: 'https://youtu.be/jmGdqWNyk1g',
-    PUBLIC_YOUTUBE_CHANNEL_ID: 'church',
-    PUBLIC_GOOGLE_API_KEY: 'mock',
-    GEMINI_API_KEY: 'mock',
     REGENERATE: 'false',
+  }
+  const modelResult = {
+    verses: service.verses,
+    extra: 'preserve',
+    transcript: [{ text: '  Welcome.  ', speaker: 'Pastor', seconds: 0 }],
+    chapters: service.chapters,
+    keyTakeaways: service.keyTakeaways,
+    summary: 'Version 1',
   }
   let channelId = 'other'
   let calls = 0
@@ -166,7 +171,7 @@ test('manual generation verifies ownership, skips duplicates and replaces only t
       calls++
       const prompt = JSON.parse(String(init?.body)).contents[0].parts[0]
       assert.equal(prompt.file_data.file_uri, 'https://www.youtube.com/watch?v=jmGdqWNyk1g')
-      const text = JSON.stringify({ ...service, summary: 'Version ' + calls })
+      const text = JSON.stringify({ ...modelResult, summary: 'Version ' + calls })
       return Response.json([{ candidates: [{ finishReason: complete ? 'STOP' : 'MAX_TOKENS', content: { parts: [{ text }] } }] }])
     }
     assert.equal(pathname, '/youtube/v3/videos')
@@ -180,11 +185,11 @@ test('manual generation verifies ownership, skips duplicates and replaces only t
 
   await assert.rejects(prepareServices(), /unavailable/)
   assert.equal(calls, 0)
-  channelId = 'church'
+  channelId = mockEnv.PUBLIC_YOUTUBE_CHANNEL_ID
   await prepareServices()
   const path = 'src/content/sermons/jmGdqWNyk1g.json'
   const original = readFileSync(path, 'utf8')
-  assert.equal(JSON.parse(original).summary, 'Version 1')
+  assert.equal(original, JSON.stringify(modelResult, null, 2) + '\n')
   assert.equal(JSON.parse(readFileSync('.astro/services.json', 'utf8'))[0].date, '2026-12-16')
   await prepareServices()
   assert.equal(calls, 1)

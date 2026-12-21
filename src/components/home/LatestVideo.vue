@@ -6,11 +6,9 @@ import { format, parseISO } from 'date-fns'
 
 const props = defineProps<{ serviceDates: Record<string, string> }>()
 
-const { videos, loading, error, fetchVideos } = useYouTube()
+const { videos, loading, error, fetchVideos } = useYouTube(props)
 
 const latest = computed(() => videos.value[0] ?? null)
-const serviceDate = computed(() => latest.value && props.serviceDates[latest.value.id])
-const date = computed(() => serviceDate.value || latest.value?.publishedAt)
 
 onMounted(() => fetchVideos(1))
 </script>
@@ -39,10 +37,10 @@ onMounted(() => fetchVideos(1))
         </div>
         <div>
           <p class="text-accent text-sm font-body font-medium mb-2">
-            {{ date ? format(parseISO(date), 'MMMM d, yyyy') : '' }}
+            {{ latest.displayDate ? format(parseISO(latest.displayDate), 'MMMM d, yyyy') : '' }}
           </p>
           <h3 class="font-display text-text-primary text-2xl md:text-3xl mb-4 leading-snug">
-            <a v-if="serviceDate" :href="`/videos/${latest.id}`" class="hover:text-accent hover:underline">
+            <a v-if="latest.replayHref" :href="latest.replayHref" class="hover:text-accent hover:underline">
               {{ latest.title }}
             </a>
             <template v-else>{{ latest.title }}</template>

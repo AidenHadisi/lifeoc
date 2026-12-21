@@ -1,5 +1,5 @@
 // src/composables/useYouTube.ts
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 interface YouTubeSearchItem {
   id: { videoId: string }
@@ -22,8 +22,16 @@ export interface YouTubeVideo {
   thumbnail: string
 }
 
-export function useYouTube() {
-  const videos = ref<YouTubeVideo[]>([])
+export function useYouTube(props: { serviceDates: Record<string, string> }) {
+  const fetchedVideos = ref<YouTubeVideo[]>([])
+  const videos = computed(() => fetchedVideos.value.map(video => {
+    const serviceDate = props.serviceDates[video.id]
+    return {
+      ...video,
+      displayDate: serviceDate || video.publishedAt,
+      replayHref: serviceDate ? `/videos/${video.id}` : undefined,
+    }
+  }))
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -47,7 +55,7 @@ export function useYouTube() {
       if (!res.ok) throw new Error(`YouTube API error: ${res.status}`)
 
       const data = await res.json()
-      videos.value = (data.items ?? [] as YouTubeSearchItem[]).map((item: YouTubeSearchItem): YouTubeVideo => ({
+      fetchedVideos.value = (data.items ?? [] as YouTubeSearchItem[]).map((item: YouTubeSearchItem): YouTubeVideo => ({
         id: item.id.videoId,
         title: item.snippet.title,
         description: item.snippet.description,

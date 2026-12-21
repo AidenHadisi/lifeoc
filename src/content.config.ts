@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { defineCollection, z } from 'astro:content'
-
-const timestamp = z.number().nonnegative()
+import { sermon } from './sermon'
 
 const service = z.object({
   id: z.string().regex(/^[\w-]{11}$/),
@@ -10,17 +9,7 @@ const service = z.object({
 })
 
 const sermons = defineCollection({
-  schema: service.omit({ id: true }).extend({
-    transcript: z.array(z.object({ seconds: timestamp, text: z.string() })),
-    summary: z.string(),
-    keyTakeaways: z.array(z.string()),
-    chapters: z.array(z.object({ seconds: timestamp, title: z.string() })),
-    verses: z.array(z.object({
-      seconds: timestamp,
-      reference: z.string(),
-      translation: z.string().nullable(),
-    })),
-  }),
+  schema: service.omit({ id: true }).extend(sermon.shape),
   async loader() {
     const file = await readFile('.astro/services.json', 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return '[]'
