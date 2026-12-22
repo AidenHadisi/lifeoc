@@ -3,8 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { validateService } from '../src/lib/sermons.ts'
-import { prepareServices, sunday, youtubeId } from './sermons.ts'
+import { prepareServices, sunday, validateService, youtubeId } from './sermons.ts'
 
 const service = {
   summary: 'A service about patience.',
@@ -81,6 +80,9 @@ test('Monday processes one public replay, saves validated Helium results and reu
       const body = JSON.parse(String(init?.body))
       assert.equal(body.contents[0].parts[0].file_data.file_uri, 'https://www.youtube.com/watch?v=sunday00001')
       assert.equal(body.generationConfig.responseMimeType, 'application/json')
+      assert.deepEqual(Object.keys(body.generationConfig.responseJsonSchema.properties).sort(), [
+        'chapters', 'keyTakeaways', 'summary', 'transcript', 'verses',
+      ])
       const output = JSON.stringify(service)
       return Response.json([
         { candidates: [{ content: { parts: [{ thought: true, text: 'ignore' }, { text: output.slice(0, 20) }] } }] },

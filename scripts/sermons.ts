@@ -1,6 +1,5 @@
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
-import { validateService } from '../src/lib/sermons.ts'
 
 interface Video {
   id: string
@@ -8,6 +7,14 @@ interface Video {
   status: { privacyStatus: string; uploadStatus: string; embeddable: boolean }
   contentDetails: { duration: string }
   liveStreamingDetails?: { actualStartTime?: string; actualEndTime?: string }
+}
+
+interface Service {
+  transcript: { seconds: number; text: string }[]
+  summary: string
+  keyTakeaways: string[]
+  chapters: { seconds: number; title: string }[]
+  verses: { seconds: number; reference: string; translation: string | null }[]
 }
 
 const servicesDir = 'src/content/sermons'
@@ -118,6 +125,36 @@ function durationSeconds(video: Video) {
   if (!match) throw new Error('Invalid YouTube replay duration')
   const [, hours = '0', minutes = '0', seconds = '0'] = match
   return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
+}
+
+export function validateService(input: unknown, duration: number) {
+  const service = input as Partial<Service> | null
+  const nonempty = (value: unknown) => typeof value === 'string' && Boolean(value.trim())
+  if (!service || !nonempty(service.summary) || !Array.isArray(service.keyTakeaways) ||
+    !service.keyTakeaways.length || !service.keyTakeaways.every(nonempty) ||
+    !Array.isArray(service.transcript) || !service.transcript.length ||
+    !Array.isArray(service.chapters) || !service.chapters.length || !Array.isArray(service.verses)) {
+    throw new Error('Incomplete Sunday service')
+  }
+
+  for (const entries of [service.transcript, service.chapters, service.verses]) {
+    let previous = -1
+    for (const entry of entries) {
+      const seconds = entry?.seconds
+      // Multiple passages can be cited together.
+      if (!Number.isInteger(seconds) || seconds < 0 || seconds >= duration ||
+        seconds < previous || (seconds === previous && entries !== service.verses)) {
+        throw new Error('Invalid or out-of-order replay timestamp')
+      }
+      previous = seconds
+    }
+  }
+  if (service.transcript.some(cue => !nonempty(cue.text)) ||
+    service.chapters.some(chapter => !nonempty(chapter.title)) ||
+    service.verses.some(verse => !nonempty(verse.reference) ||
+      (verse.translation !== null && !nonempty(verse.translation)))) {
+    throw new Error('Empty transcript, chapter or scripture entry')
+  }
 }
 
 function objectSchema(properties: Record<string, unknown>) {
