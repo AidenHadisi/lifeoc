@@ -25,7 +25,6 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'push' || vars.SERMONS_ENABLED == 'true'
     permissions:
       actions: read
       contents: write
@@ -52,10 +51,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Prepare services
-        if: vars.SERMONS_ENABLED == 'true'
         run: node scripts/sermons.ts
         env:
-          SERMONS_ENABLED: ${{ vars.SERMONS_ENABLED }}
           YOUTUBE_URL: ${{ inputs.youtube_url }}
           REGENERATE: ${{ inputs.regenerate }}
           GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}

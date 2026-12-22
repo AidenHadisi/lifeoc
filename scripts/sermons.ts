@@ -216,34 +216,32 @@ If unable to access the replay, return empty arrays and explain in summary.` },
 export async function prepareServices() {
   const ids = globSync(`${servicesDir}/*.json`).map(path => basename(path, '.json')).filter(id => videoId.test(id))
   const services: { id: string; title: string; date: string }[] = []
-  if (process.env.SERMONS_ENABLED === 'true') {
-    const event = process.env.GITHUB_EVENT_NAME
-    const replay = await selectReplay(event)
-    const archive = await videos(ids.filter(id => id !== replay?.id))
-    if (replay) archive.push(replay)
-    for (const video of archive) {
-      const { id, snippet, status, liveStreamingDetails } = video
-      const start = liveStreamingDetails ? liveStreamingDetails.actualStartTime : snippet.publishedAt
-      if (!videoId.test(id) || snippet.channelId !== env('PUBLIC_YOUTUBE_CHANNEL_ID') ||
-        status.privacyStatus !== 'public' || !status.embeddable || status.uploadStatus !== 'processed' ||
-        !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
-        if (id === replay?.id) throw new Error('Service unavailable. Choose a public, processed, embeddable Life OC video.')
-        continue
-      }
-
-      const duration = durationSeconds(video)
-      const path = `${servicesDir}/${id}.json`
-      const saved = ids.includes(id)
-      const regenerate = event === 'workflow_dispatch' && id === replay?.id && process.env.REGENERATE === 'true'
-      const generate = !saved || regenerate
-      const service: unknown = generate ? await generateService(id) : JSON.parse(readFileSync(path, 'utf8'))
-      validateService(service, duration)
-      if (generate) {
-        mkdirSync(servicesDir, { recursive: true })
-        writeFileSync(path, JSON.stringify(service, null, 2) + '\n', { flag: saved ? 'w' : 'wx' })
-      }
-      services.push({ id, title: snippet.title, date: pacific.format(new Date(start)) })
+  const event = process.env.GITHUB_EVENT_NAME
+  const replay = await selectReplay(event)
+  const archive = await videos(ids.filter(id => id !== replay?.id))
+  if (replay) archive.push(replay)
+  for (const video of archive) {
+    const { id, snippet, status, liveStreamingDetails } = video
+    const start = liveStreamingDetails ? liveStreamingDetails.actualStartTime : snippet.publishedAt
+    if (!videoId.test(id) || snippet.channelId !== env('PUBLIC_YOUTUBE_CHANNEL_ID') ||
+      status.privacyStatus !== 'public' || !status.embeddable || status.uploadStatus !== 'processed' ||
+      !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
+      if (id === replay?.id) throw new Error('Service unavailable. Choose a public, processed, embeddable Life OC video.')
+      continue
     }
+
+    const duration = durationSeconds(video)
+    const path = `${servicesDir}/${id}.json`
+    const saved = ids.includes(id)
+    const regenerate = event === 'workflow_dispatch' && id === replay?.id && process.env.REGENERATE === 'true'
+    const generate = !saved || regenerate
+    const service: unknown = generate ? await generateService(id) : JSON.parse(readFileSync(path, 'utf8'))
+    validateService(service, duration)
+    if (generate) {
+      mkdirSync(servicesDir, { recursive: true })
+      writeFileSync(path, JSON.stringify(service, null, 2) + '\n', { flag: saved ? 'w' : 'wx' })
+    }
+    services.push({ id, title: snippet.title, date: pacific.format(new Date(start)) })
   }
 
   mkdirSync('.astro', { recursive: true })

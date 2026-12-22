@@ -37,7 +37,6 @@ test('empty, unordered or out-of-range results cannot publish', () => {
 })
 
 const mockEnv = {
-  SERMONS_ENABLED: 'true',
   GEMINI_API_KEY: 'mock',
   PUBLIC_GOOGLE_API_KEY: 'mock',
   PUBLIC_YOUTUBE_CHANNEL_ID: 'channel',
@@ -99,6 +98,7 @@ test('Monday processes one public replay, saves validated Helium results and reu
     return Response.json({ items: broadcasts.filter(({ id }) => ids.includes(id)) })
   })
 
+  process.env.GITHUB_EVENT_NAME = 'push'
   await prepareServices()
   assert.equal(readFileSync(servicesPath, 'utf8'), '[]')
   process.env = {
