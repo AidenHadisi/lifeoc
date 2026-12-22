@@ -60,7 +60,7 @@ function env(name: string) {
 
 async function youtube(path: string, params: Record<string, string>) {
   const url = new URL(`https://www.googleapis.com/youtube/v3/${path}`)
-  url.search = new URLSearchParams({ ...params, key: env('PUBLIC_GOOGLE_API_KEY') }).toString()
+  url.search = new URLSearchParams({ ...params, key: env('YOUTUBE_API_KEY') }).toString()
   return request(url)
 }
 

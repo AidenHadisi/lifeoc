@@ -56,7 +56,7 @@ jobs:
           YOUTUBE_URL: ${{ inputs.youtube_url }}
           REGENERATE: ${{ inputs.regenerate }}
           GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
-          PUBLIC_GOOGLE_API_KEY: ${{ secrets.PUBLIC_GOOGLE_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
           GEMINI_API_KEY: ${{ github.event_name != 'push' && secrets.GEMINI_API_KEY || '' }}
 
