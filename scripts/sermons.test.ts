@@ -38,7 +38,7 @@ test('empty, unordered or out-of-range results cannot publish', () => {
 
 const mockEnv = {
   GEMINI_API_KEY: 'mock',
-  PUBLIC_GOOGLE_API_KEY: 'mock',
+  YOUTUBE_API_KEY: 'mock',
   PUBLIC_YOUTUBE_CHANNEL_ID: 'channel',
 }
 
