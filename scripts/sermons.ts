@@ -1,6 +1,6 @@
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
-import { sermon } from '../src/content/sermons/schema.ts'
+import { validateService } from '../src/lib/sermons.ts'
 
 interface Video {
   id: string
@@ -122,41 +122,6 @@ function durationSeconds(video: Video) {
 
 function objectSchema(properties: Record<string, unknown>) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
-}
-
-export function validateService(input: unknown, duration: number) {
-  const result = sermon.safeParse(input)
-  if (!result.success) {
-    const { path } = result.error.issues[0]
-    if (path[2] === 'seconds') throw new Error('Invalid or out-of-order replay timestamp')
-    if (path.length > 2) throw new Error('Empty transcript, chapter or scripture entry')
-    throw new Error('Incomplete Sunday service')
-  }
-
-  const service = result.data
-  const nonempty = (value: string) => Boolean(value.trim())
-  if (!nonempty(service.summary) || !service.keyTakeaways.length || !service.keyTakeaways.every(nonempty) ||
-    !service.transcript.length || !service.chapters.length) {
-    throw new Error('Incomplete Sunday service')
-  }
-
-  for (const entries of [service.transcript, service.chapters, service.verses]) {
-    let previous = -1
-    for (const { seconds } of entries) {
-      // Multiple passages can be cited together.
-      if (!Number.isInteger(seconds) || seconds >= duration ||
-        seconds < previous || (seconds === previous && entries !== service.verses)) {
-        throw new Error('Invalid or out-of-order replay timestamp')
-      }
-      previous = seconds
-    }
-  }
-  if (service.transcript.some(cue => !nonempty(cue.text)) ||
-    service.chapters.some(chapter => !nonempty(chapter.title)) ||
-    service.verses.some(verse => !nonempty(verse.reference) ||
-      (verse.translation !== null && !nonempty(verse.translation)))) {
-    throw new Error('Empty transcript, chapter or scripture entry')
-  }
 }
 
 async function generateService(id: string): Promise<unknown> {

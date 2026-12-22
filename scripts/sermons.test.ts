@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { prepareServices, sunday, validateService, youtubeId } from './sermons.ts'
+import { validateService } from '../src/lib/sermons.ts'
+import { prepareServices, sunday, youtubeId } from './sermons.ts'
 
 const service = {
   summary: 'A service about patience.',
