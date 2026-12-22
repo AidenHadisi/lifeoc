@@ -78,6 +78,7 @@ test('Monday processes one public replay, saves validated Helium results and reu
       assert.equal(new Headers(init?.headers).get('x-goog-api-key'), 'mock')
       const body = JSON.parse(String(init?.body))
       assert.equal(body.contents[0].parts[0].file_data.file_uri, 'https://www.youtube.com/watch?v=sunday00001')
+      assert.match(body.contents[0].parts[1].text, /10 seconds long.*0 through 9,/)
       assert.equal(body.generationConfig.responseMimeType, 'application/json')
       assert.deepEqual(Object.keys(body.generationConfig.responseJsonSchema.properties).sort(), [
         'chapters', 'keyTakeaways', 'summary', 'transcript', 'verses',
