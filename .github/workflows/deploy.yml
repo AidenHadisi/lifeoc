@@ -5,14 +5,36 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      youtube_url:
+        description: YouTube URL of the Life OC service
+        type: string
+        required: true
+      regenerate:
+        description: Regenerate existing sermon
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 8 * * 1'
+      timezone: America/Los_Angeles
+
+concurrency:
+  group: hostinger
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    permissions:
+      actions: read
+      contents: write
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v3
@@ -22,11 +44,21 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: "pnpm"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Prepare services
+        run: node scripts/sermons.ts
+        env:
+          YOUTUBE_URL: ${{ inputs.youtube_url }}
+          REGENERATE: ${{ inputs.regenerate }}
+          GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
+          PUBLIC_GOOGLE_API_KEY: ${{ secrets.PUBLIC_GOOGLE_API_KEY }}
+          PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
+          GEMINI_API_KEY: ${{ github.event_name != 'push' && secrets.GEMINI_API_KEY || '' }}
 
       - name: Build
         run: pnpm build
@@ -35,6 +67,19 @@ jobs:
           PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
           PUBLIC_GOOGLE_CALENDAR_ID: ${{ secrets.PUBLIC_GOOGLE_CALENDAR_ID }}
           PUBLIC_FORMSPREE_ENDPOINT: ${{ secrets.PUBLIC_FORMSPREE_ENDPOINT }}
+
+      - name: Save generated service
+        if: github.event_name != 'push'
+        run: |
+          while IFS= read -r file; do
+            id=$(basename "$file" .json)
+            test -s "dist/videos/$id/index.html"
+            git add -- "$file"
+          done < <(git ls-files --modified --others --exclude-standard -- 'src/content/sermons/*.json')
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish service"
+            git push origin HEAD:main
+          fi
 
       - name: Deploy via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5

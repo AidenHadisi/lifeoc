@@ -1,0 +1,17 @@
+---
+interface Props {
+  seconds: number
+  class?: string
+}
+
+const { seconds, class: className } = Astro.props
+const hours = Math.floor(seconds / 3600)
+const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, '0')
+const remainder = String(Math.floor(seconds) % 60).padStart(2, '0')
+const time = hours ? `${hours}:${minutes}:${remainder}` : `${minutes}:${remainder}`
+---
+
+<button type="button" data-seek={seconds} class:list={["cursor-pointer text-left hover:text-accent", className]}>
+  <span class="whitespace-nowrap font-mono text-sm text-accent">{time}</span>
+  <slot />
+</button>
