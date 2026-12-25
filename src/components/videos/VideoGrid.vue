@@ -1,6 +1,6 @@
 <!-- src/components/videos/VideoGrid.vue -->
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref } from 'vue'
 
 interface Message {
   id: string
@@ -12,28 +12,14 @@ interface Message {
 
 defineProps<{ videos: Message[] }>()
 
+const dialog = ref<HTMLDialogElement | null>(null)
 const activeVideo = ref<Message | null>(null)
 
 function openVideo(video: Message) {
   if (video.replayHref) return
   activeVideo.value = video
+  dialog.value?.showModal()
 }
-
-function closeVideo() {
-  activeVideo.value = null
-}
-
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') closeVideo()
-}
-
-onMounted(() => {
-  window.addEventListener('keydown', onKeydown)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', onKeydown)
-})
 </script>
 
 <template>
@@ -43,19 +29,23 @@ onUnmounted(() => {
     </p>
 
     <!-- Grid -->
-    <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+    <div
+      v-else
+      class="grid gap-x-6 gap-y-10 sm:grid-cols-2"
+      :class="videos.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'"
+    >
       <component
         :is="video.replayHref ? 'a' : 'button'"
         v-for="video in videos"
         :key="video.id"
-        class="card group block overflow-hidden text-left cursor-pointer"
+        class="group flex min-w-0 cursor-pointer flex-col text-center"
         :href="video.replayHref"
         @click="openVideo(video)"
       >
-        <div class="relative aspect-video overflow-hidden">
+        <div class="relative aspect-video w-full overflow-hidden rounded-xl">
           <img
             :src="video.thumbnail"
-            :alt="video.title"
+            alt=""
             class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
             loading="lazy"
           />
@@ -67,47 +57,46 @@ onUnmounted(() => {
             </div>
           </div>
         </div>
-        <div class="p-4">
-          <p class="text-accent text-xs font-medium mb-1">
+        <div class="w-full pt-5">
+          <p class="mb-3 text-xs font-semibold tracking-widest uppercase">
             {{ video.displayDate }}
           </p>
-          <h3 class="font-display text-text-primary text-[16px] leading-snug line-clamp-2 group-hover:text-accent transition-colors duration-150">
+          <h3 class="font-display text-text-primary text-xl leading-tight text-balance wrap-anywhere line-clamp-3 group-hover:text-accent transition-colors duration-150">
             {{ video.title }}
           </h3>
         </div>
       </component>
     </div>
 
-    <!-- Video modal -->
-    <Teleport v-if="activeVideo" to="body">
-      <div
-        class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-        @click.self="closeVideo"
-      >
-        <div class="relative w-full max-w-4xl">
-          <button
-            class="absolute -top-10 right-0 text-white/70 hover:text-white transition-colors"
-            aria-label="Close video"
-            @click="closeVideo"
-          >
-            <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-          <div class="aspect-video rounded-xl overflow-hidden border border-border-default shadow-2xl">
-            <iframe
-              :src="`https://www.youtube.com/embed/${activeVideo.id}?autoplay=1`"
-              :title="activeVideo.title"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-              allowfullscreen
-              class="w-full h-full"
-            />
-          </div>
-          <p class="mt-3 text-text-primary font-display text-lg leading-snug">
-            {{ activeVideo.title }}
-          </p>
-        </div>
+    <dialog
+      ref="dialog"
+      aria-label="Video player"
+      class="m-auto max-h-dvh max-w-none w-full overflow-y-auto bg-transparent p-4 text-white backdrop:bg-black/85 backdrop:backdrop-blur-sm"
+      @click.self="dialog?.close()"
+      @close="activeVideo = null"
+    >
+      <div class="mx-auto max-w-4xl">
+        <button
+          type="button"
+          class="mb-2 ml-auto block cursor-pointer rounded-full p-2 hover:bg-white/20"
+          aria-label="Close video"
+          @click="dialog?.close()"
+        >
+          <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+        <template v-if="activeVideo">
+          <iframe
+            :src="`https://www.youtube.com/embed/${activeVideo.id}?autoplay=1`"
+            :title="activeVideo.title"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowfullscreen
+            class="aspect-video w-full shrink-0 rounded-xl bg-black"
+          />
+          <p class="mt-3 wrap-anywhere font-display text-lg leading-snug">{{ activeVideo.title }}</p>
+        </template>
       </div>
-    </Teleport>
+    </dialog>
   </div>
 </template>

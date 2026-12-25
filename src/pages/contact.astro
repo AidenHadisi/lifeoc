@@ -1,11 +1,9 @@
 ---
-// src/pages/contact.astro
 import BaseLayout from '../layouts/BaseLayout.astro'
 import Header from '../components/layout/Header.astro'
 import Footer from '../components/layout/Footer.astro'
 import ContactForm from '../components/contact/ContactForm.astro'
 import MapEmbed from '../components/contact/MapEmbed.astro'
-import { Icon } from 'astro-icon/components'
 ---
 
 <BaseLayout
@@ -14,35 +12,23 @@ import { Icon } from 'astro-icon/components'
 >
   <Header slot="header" />
 
-  <div class="pt-28 pb-24 px-6">
-    <div class="max-w-6xl mx-auto">
-      <h1 class="section-heading mb-12">Contact Us</h1>
+  <div class="mx-auto max-w-6xl px-6 py-12 md:py-20">
+    <div class="mb-8 text-center">
+      <p class="eyebrow">Life Church of Orange</p>
+      <h1 class="section-heading mt-4">Plan a Visit</h1>
+    </div>
+    <MapEmbed />
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-12">
-        <div class="flex flex-col gap-8">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {[
-              { icon: 'lucide:map-pin', label: 'Address', value: '1024 N Lemon St\nOrange, CA 92867' },
-              { icon: 'lucide:mail-open', label: 'Mailing Address', value: 'PO Box 2523\nOrange, CA 92859' },
-              { icon: 'lucide:clock', label: 'Service Times', value: 'Sundays at 1:00 PM' },
-              { icon: 'lucide:mail', label: 'Email', value: 'info@lifeoc.org', href: 'mailto:info@lifeoc.org' },
-            ].map(({ icon, label, value, href }) => (
-              <div class="card p-5">
-                <Icon name={icon} class="w-5 h-5 text-accent mb-2" />
-                <p class="text-text-muted text-xs uppercase tracking-wider mb-1">{label}</p>
-                {href ? (
-                  <a href={href} class="text-text-primary text-sm hover:text-accent transition-colors whitespace-pre-line">{value}</a>
-                ) : (
-                  <p class="text-text-primary text-sm whitespace-pre-line">{value}</p>
-                )}
-              </div>
-            ))}
-          </div>
-          <MapEmbed />
-        </div>
-
-        <ContactForm />
+    <div class="mt-14 grid items-start gap-10 border-t border-border-default pt-12 md:grid-cols-2 md:gap-16">
+      <div class="text-center md:pt-8">
+        <p class="eyebrow">Get in touch</p>
+        <h2 class="mt-4 mb-8 text-3xl md:text-4xl">
+          <a href="mailto:info@lifeoc.org" class="hover:text-accent">info@lifeoc.org</a>
+        </h2>
+        <p class="mb-2 text-sm font-semibold">Mailing Address</p>
+        <address class="not-italic">PO Box 2523<br />Orange, CA 92859</address>
       </div>
+      <ContactForm />
     </div>
   </div>
 

@@ -20,13 +20,13 @@ const { title, date, transcript, summary, keyTakeaways, chapters, verses } = Ast
 <BaseLayout title={title} description={summary}>
   <Header slot="header" />
 
-  <article class="mx-auto max-w-6xl px-6 pt-28 pb-24" id="service">
+  <article class="mx-auto max-w-6xl px-6 py-12 md:py-16" id="service">
     <p class="mb-3 text-xs font-semibold tracking-widest text-accent uppercase">
-      <a href="/videos" class="hover:underline">Messages</a>
+      <a href="/videos" class="hover:underline">Videos</a>
       <span aria-hidden="true" class="mx-2">/</span>
       <time datetime={date}>{format(parseISO(date), 'EEEE, MMMM d, yyyy')}</time>
     </p>
-    <h1 class="mb-8 text-3xl md:text-4xl">{title}</h1>
+    <h1 class="mb-10 text-balance text-3xl md:text-5xl">{title}</h1>
 
     <div class="grid items-start gap-8 md:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
       <div>
@@ -36,7 +36,7 @@ const { title, date, transcript, summary, keyTakeaways, chapters, verses } = Ast
           title={`Replay of ${title}`}
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
           allowfullscreen
-          class="aspect-video min-h-[200px] w-full scroll-mt-24 rounded-xl border border-border-default"
+          class="aspect-video min-h-[200px] w-full scroll-mt-32 rounded-xl border border-border-default"
         ></iframe>
         <h2 class="mt-6 mb-2 text-2xl">About the message</h2>
         <p class="mb-3 text-xs text-text-muted">AI-assisted notes</p>

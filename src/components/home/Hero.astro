@@ -1,51 +1,19 @@
 ---
-// src/components/home/Hero.astro
-import { Icon } from "astro-icon/components";
-
 interface Props { replayHref?: string }
 const { replayHref } = Astro.props
 ---
 
-<section
-  class="relative min-h-screen flex items-center justify-center overflow-hidden"
->
-  <div class="absolute inset-0 bg-linear-to-br from-base via-surface to-base">
+<section class="text-center px-5 py-14 md:py-[min(7vw,7rem)]">
+  <h1 class="text-[clamp(2.8rem,14vw,5rem)] md:text-[clamp(5rem,8.7vw,9rem)] tracking-[-0.055em] leading-[0.96]">
+    Life Church<br /><em class="font-normal text-accent">of Orange</em>
+  </h1>
+  <p class="mx-auto mt-7 md:mt-10 max-w-[34ch] text-balance leading-relaxed md:text-xl">
+    We are a Spirit-filled, multicultural church in the City of Orange, CA.
+  </p>
+  <div class="mt-7 md:mt-10 flex flex-wrap items-center justify-center gap-5 md:gap-8">
+    <a href={replayHref ?? '/videos'} class="btn-primary max-sm:px-4">
+      {replayHref ? 'Watch Latest Service' : 'Watch Latest Message'}
+    </a>
+    <a href="/contact" class="text-sm font-semibold text-accent underline underline-offset-6 hover:text-accent-muted">Plan a Visit</a>
   </div>
-  <div
-    class="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(201,147,58,0.08)_0%,transparent_70%)]"
-  >
-  </div>
-
-  <div
-    class="relative z-10 text-center px-6 max-w-4xl mx-auto flex flex-col items-center gap-8"
-  >
-    <img
-      src="/images/logo.png"
-      alt="Life Church of Orange"
-      class="h-40 w-auto opacity-90"
-    />
-
-    <div>
-      <h1
-        class="font-display text-5xl md:text-7xl text-text-primary leading-tight mb-4"
-      >
-        Life Church<br /><span class="text-accent">of Orange</span>
-      </h1>
-    </div>
-
-    <div class="flex flex-col sm:flex-row gap-4">
-      <a href={replayHref ?? "/videos"} class="btn-primary">
-        {replayHref ? "Watch Latest Service" : "Watch Latest Message"}
-      </a>
-      <a href="/contact" class="btn-outline">Plan a Visit</a>
-    </div>
-  </div>
-
-  <a
-    href="#about"
-    aria-label="Scroll down"
-    class="absolute bottom-8 left-1/2 -translate-x-1/2 text-text-muted hover:text-accent transition-colors animate-bounce"
-  >
-    <Icon name="lucide:chevron-down" class="w-6 h-6" />
-  </a>
 </section>
