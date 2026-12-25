@@ -15,6 +15,7 @@ defineProps<{ videos: Message[] }>()
 const activeVideo = ref<Message | null>(null)
 
 function openVideo(video: Message) {
+  if (video.replayHref) return
   activeVideo.value = video
 }
 
@@ -49,7 +50,7 @@ onUnmounted(() => {
         :key="video.id"
         class="card group block overflow-hidden text-left cursor-pointer"
         :href="video.replayHref"
-        @click="video.replayHref || openVideo(video)"
+        @click="openVideo(video)"
       >
         <div class="relative aspect-video overflow-hidden">
           <img

@@ -62,6 +62,7 @@ async function findReplay(date: string) {
 }
 
 async function selectReplay(event: string | undefined) {
+  if (process.env.DAILY_VIDEOS === 'true') return
   if (event === 'workflow_dispatch') {
     const id = youtubeId(env('YOUTUBE_URL'))
     const [video] = await videos([id])
@@ -176,7 +177,7 @@ export async function prepareServices() {
   const ids = globSync(`${servicesDir}/*.json`).map(path => basename(path, '.json')).filter(id => videoId.test(id))
   const services: { id: string; title: string; date: string; duration: number }[] = []
   const event = process.env.GITHUB_EVENT_NAME
-  const replay = process.env.DAILY_VIDEOS === 'true' ? undefined : await selectReplay(event)
+  const replay = await selectReplay(event)
   const archive = await videos(ids.filter(id => id !== replay?.id))
   if (replay) archive.push(replay)
   for (const video of archive) {
