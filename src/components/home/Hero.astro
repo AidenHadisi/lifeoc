@@ -1,6 +1,9 @@
 ---
 // src/components/home/Hero.astro
 import { Icon } from "astro-icon/components";
+
+interface Props { replayHref?: string }
+const { replayHref } = Astro.props
 ---
 
 <section
@@ -31,7 +34,9 @@ import { Icon } from "astro-icon/components";
     </div>
 
     <div class="flex flex-col sm:flex-row gap-4">
-      <a href="/videos" class="btn-primary">Watch Latest Message</a>
+      <a href={replayHref ?? "/videos"} class="btn-primary">
+        {replayHref ? "Watch Latest Service" : "Watch Latest Message"}
+      </a>
       <a href="/contact" class="btn-outline">Plan a Visit</a>
     </div>
   </div>

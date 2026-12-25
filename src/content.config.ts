@@ -7,6 +7,7 @@ const service = z.object({
   id: z.string().regex(/^[\w-]{11}$/),
   title: z.string(),
   date: z.string(),
+  duration: z.number().int().positive().optional(),
 })
 
 const sermons = defineCollection({

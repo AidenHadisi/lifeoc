@@ -8,17 +8,33 @@ import Hero from '../components/home/Hero.astro'
 import AboutSnippet from '../components/home/AboutSnippet.astro'
 import SundayBanner from '../components/home/SundayBanner.astro'
 import EventsSection from '../components/home/EventsSection.vue'
-import LatestVideo from '../components/home/LatestVideo.vue'
+import LatestService from '../components/home/LatestService.astro'
+import LatestVideos from '../components/home/LatestVideos.vue'
+import videos from '../data/videos.json'
+import { format, parseISO } from 'date-fns'
 
-const serviceDates = Object.fromEntries((await getCollection('sermons')).map(({ id, data }) => [id, data.date]))
+const services = await getCollection('sermons')
+const [latest] = services.sort((a, b) => b.data.date.localeCompare(a.data.date))
+const replayHref = latest && `/videos/${latest.id}/`
+const serviceIds = new Set(services.map(service => service.id))
+const uploads = videos
+  .filter(video => !video.isLivestream && !serviceIds.has(video.id))
+  .slice(0, 4)
+  .map(({ id, title, thumbnail, publishedAt }) => ({
+    id,
+    thumbnail,
+    title: title.replace(/(^|\s)#/g, '$1').trim() || title,
+    displayDate: format(parseISO(publishedAt), 'MMM d, yyyy'),
+  }))
 ---
 
 <BaseLayout>
   <Header slot="header" />
-  <Hero />
+  <Hero replayHref={replayHref} />
   <AboutSnippet />
   <EventsSection client:visible />
-  <LatestVideo client:visible serviceDates={serviceDates} />
+  {latest && <LatestService service={latest} replayHref={replayHref} />}
+  <LatestVideos client:visible videos={uploads} />
   <SundayBanner />
   <Footer slot="footer" />
 </BaseLayout>

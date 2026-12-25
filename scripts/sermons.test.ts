@@ -55,7 +55,7 @@ function setupPipeline(t: TestContext) {
   process.env = {}
 }
 
-test('Monday processes one public replay, saves validated Helium results and reuses them on retries and pushes', async t => {
+test('Monday processes one public replay, saves validated Helium results and reuses them on retries, daily refreshes and pushes', async t => {
   setupPipeline(t)
   const servicesPath = '.astro/services.json'
   const path = 'src/content/sermons/sunday00001.json'
@@ -126,10 +126,20 @@ test('Monday processes one public replay, saves validated Helium results and reu
   await prepareServices()
   assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), service)
   assert.deepEqual(JSON.parse(readFileSync(servicesPath, 'utf8')), [
-    { id: replay.id, title: replay.snippet.title, date: '2026-12-06' },
+    { id: replay.id, title: replay.snippet.title, date: '2026-12-06', duration: 10 },
   ])
   delete process.env.GEMINI_API_KEY
   await prepareServices()
+
+  delete process.env.GH_TOKEN
+  process.env.DAILY_VIDEOS = 'true'
+  replay.snippet.title = 'Updated replay'
+  await prepareServices()
+  assert.deepEqual(JSON.parse(readFileSync(servicesPath, 'utf8')), [
+    { id: replay.id, title: replay.snippet.title, date: '2026-12-06', duration: 10 },
+  ])
+
+  delete process.env.DAILY_VIDEOS
   process.env.GITHUB_EVENT_NAME = 'push'
   await prepareServices()
   assert.equal(calls, 2)

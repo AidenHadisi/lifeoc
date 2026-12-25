@@ -1,13 +1,7 @@
 import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 
-interface Video {
-  id: string
-  snippet: { channelId: string; title: string; publishedAt: string; liveBroadcastContent: string }
-  status: { privacyStatus: string; uploadStatus: string; embeddable: boolean }
-  contentDetails: { duration: string }
-  liveStreamingDetails?: { actualStartTime?: string; actualEndTime?: string }
-}
+import { env, request, videoId, videos, youtube, type Video } from './videos.ts'
 
 interface Service {
   transcript: { seconds: number; text: string }[]
@@ -19,7 +13,6 @@ interface Service {
 
 const servicesDir = 'src/content/sermons'
 const pacific = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', dateStyle: 'short' })
-const videoId = /^[\w-]{11}$/
 
 export function youtubeId(input: string) {
   const url = new URL(input)
@@ -40,40 +33,6 @@ export function sunday(createdAt: string) {
   if (date.getUTCDay() !== 1) throw new Error('Expected a Monday run in Pacific time')
   date.setUTCDate(date.getUTCDate() - 1)
   return date.toISOString().slice(0, 10)
-}
-
-async function request(url: string | URL, init?: RequestInit) {
-  const response = await fetch(url, init)
-  // Report the endpoint and status without logging credentials or third-party content.
-  if (!response.ok) {
-    const { hostname, pathname } = new URL(url)
-    throw new Error(`${hostname}${pathname} returned HTTP ${response.status}`)
-  }
-  return response.json()
-}
-
-function env(name: string) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
-
-async function youtube(path: string, params: Record<string, string>) {
-  const url = new URL(`https://www.googleapis.com/youtube/v3/${path}`)
-  url.search = new URLSearchParams({ ...params, key: env('YOUTUBE_API_KEY') }).toString()
-  return request(url)
-}
-
-async function videos(ids: string[]) {
-  const results: Video[] = []
-  for (let i = 0; i < ids.length; i += 50) {
-    const { items } = await youtube('videos', {
-      part: 'snippet,status,contentDetails,liveStreamingDetails',
-      id: ids.slice(i, i + 50).join(','),
-    })
-    results.push(...items)
-  }
-  return results
 }
 
 async function findReplay(date: string) {
@@ -103,6 +62,7 @@ async function findReplay(date: string) {
 }
 
 async function selectReplay(event: string | undefined) {
+  if (process.env.DAILY_VIDEOS === 'true') return
   if (event === 'workflow_dispatch') {
     const id = youtubeId(env('YOUTUBE_URL'))
     const [video] = await videos([id])
@@ -215,7 +175,7 @@ If unable to access the replay, return empty arrays and explain in summary.` },
 
 export async function prepareServices() {
   const ids = globSync(`${servicesDir}/*.json`).map(path => basename(path, '.json')).filter(id => videoId.test(id))
-  const services: { id: string; title: string; date: string }[] = []
+  const services: { id: string; title: string; date: string; duration: number }[] = []
   const event = process.env.GITHUB_EVENT_NAME
   const replay = await selectReplay(event)
   const archive = await videos(ids.filter(id => id !== replay?.id))
@@ -241,7 +201,7 @@ export async function prepareServices() {
       mkdirSync(servicesDir, { recursive: true })
       writeFileSync(path, JSON.stringify(service, null, 2) + '\n', { flag: saved ? 'w' : 'wx' })
     }
-    services.push({ id, title: snippet.title, date: pacific.format(new Date(start)) })
+    services.push({ id, title: snippet.title, date: pacific.format(new Date(start)), duration })
   }
 
   mkdirSync('.astro', { recursive: true })

@@ -1,17 +1,21 @@
 <!-- src/components/videos/VideoGrid.vue -->
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
-import { format, parseISO } from 'date-fns'
-import { useYouTube } from '../../composables/useYouTube'
-import type { YouTubeVideo } from '../../composables/useYouTube'
 
-const props = defineProps<{ serviceDates: Record<string, string> }>()
+interface Message {
+  id: string
+  title: string
+  thumbnail: string
+  displayDate: string
+  replayHref?: string
+}
 
-const { videos, loading, error, fetchVideos } = useYouTube(props)
+defineProps<{ videos: Message[] }>()
 
-const activeVideo = ref<YouTubeVideo | null>(null)
+const activeVideo = ref<Message | null>(null)
 
-function openVideo(video: YouTubeVideo) {
+function openVideo(video: Message) {
+  if (video.replayHref) return
   activeVideo.value = video
 }
 
@@ -24,7 +28,6 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(() => {
-  fetchVideos(12)
   window.addEventListener('keydown', onKeydown)
 })
 
@@ -35,24 +38,7 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <!-- Loading skeleton -->
-    <div v-if="loading" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-      <div v-for="i in 6" :key="i" class="card animate-pulse">
-        <div class="aspect-video bg-border-default rounded-t-lg" />
-        <div class="p-4">
-          <div class="h-4 bg-border-default rounded w-1/4 mb-2" />
-          <div class="h-5 bg-border-default rounded w-full" />
-        </div>
-      </div>
-    </div>
-
-    <!-- Error -->
-    <p v-else-if="error" class="text-text-muted text-sm text-center py-12">
-      Unable to load videos at this time.
-    </p>
-
-    <!-- Empty -->
-    <p v-else-if="videos.length === 0" class="text-text-muted text-sm text-center py-12">
+    <p v-if="videos.length === 0" class="text-text-muted text-sm text-center py-12">
       No videos available yet.
     </p>
 
@@ -64,7 +50,7 @@ onUnmounted(() => {
         :key="video.id"
         class="card group block overflow-hidden text-left cursor-pointer"
         :href="video.replayHref"
-        @click="video.replayHref || openVideo(video)"
+        @click="openVideo(video)"
       >
         <div class="relative aspect-video overflow-hidden">
           <img
@@ -83,9 +69,9 @@ onUnmounted(() => {
         </div>
         <div class="p-4">
           <p class="text-accent text-xs font-medium mb-1">
-            {{ video.displayDate ? format(parseISO(video.displayDate), 'MMM d, yyyy') : '' }}
+            {{ video.displayDate }}
           </p>
-          <h3 class="font-display text-text-primary text-base leading-snug line-clamp-2 group-hover:text-accent transition-colors duration-150">
+          <h3 class="font-display text-text-primary text-[16px] leading-snug line-clamp-2 group-hover:text-accent transition-colors duration-150">
             {{ video.title }}
           </h3>
         </div>
@@ -93,9 +79,8 @@ onUnmounted(() => {
     </div>
 
     <!-- Video modal -->
-    <Teleport to="body">
+    <Teleport v-if="activeVideo" to="body">
       <div
-        v-if="activeVideo"
         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
         @click.self="closeVideo"
       >

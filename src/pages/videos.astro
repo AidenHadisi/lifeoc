@@ -5,8 +5,20 @@ import BaseLayout from '../layouts/BaseLayout.astro'
 import Header from '../components/layout/Header.astro'
 import Footer from '../components/layout/Footer.astro'
 import VideoGrid from '../components/videos/VideoGrid.vue'
+import videos from '../data/videos.json'
+import { format, parseISO } from 'date-fns'
 
-const serviceDates = Object.fromEntries((await getCollection('sermons')).map(({ id, data }) => [id, data.date]))
+const serviceDates = new Map((await getCollection('sermons')).map(({ id, data }) => [id, data.date]))
+const messages = videos.slice(0, 12).map(({ id, title, thumbnail, publishedAt }) => {
+  const date = serviceDates.get(id)
+  return {
+    id,
+    thumbnail,
+    title,
+    displayDate: format(parseISO(date || publishedAt), 'MMM d, yyyy'),
+    replayHref: date ? `/videos/${id}/` : undefined,
+  }
+})
 ---
 
 <BaseLayout
@@ -18,7 +30,7 @@ const serviceDates = Object.fromEntries((await getCollection('sermons')).map(({ 
   <div class="pt-28 pb-24 px-6">
     <div class="max-w-6xl mx-auto">
       <h1 class="section-heading mb-12">Messages</h1>
-      <VideoGrid client:only="vue" serviceDates={serviceDates} />
+      <VideoGrid client:load videos={messages} />
     </div>
   </div>
 
