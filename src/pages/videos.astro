@@ -4,17 +4,20 @@ import { getCollection } from 'astro:content'
 import BaseLayout from '../layouts/BaseLayout.astro'
 import Header from '../components/layout/Header.astro'
 import Footer from '../components/layout/Footer.astro'
+import LatestService from '../components/home/LatestService.astro'
 import VideoGrid from '../components/videos/VideoGrid.vue'
 import videos from '../data/videos.json'
 import { format, parseISO } from 'date-fns'
 
-const serviceDates = new Map((await getCollection('sermons')).map(({ id, data }) => [id, data.date]))
-const messages = videos.slice(0, 12).map(({ id, title, thumbnail, publishedAt }) => {
+const services = await getCollection('sermons')
+const [latest] = services.sort((a, b) => b.data.date.localeCompare(a.data.date))
+const serviceDates = new Map(services.map(({ id, data }) => [id, data.date]))
+const messages = videos.filter(video => video.id !== latest?.id).slice(0, 12).map(({ id, title, thumbnail, publishedAt }) => {
   const date = serviceDates.get(id)
   return {
     id,
     thumbnail,
-    title,
+    title: title.replace(/(^|\s)#/g, '$1').trim() || title,
     displayDate: format(parseISO(date || publishedAt), 'MMM d, yyyy'),
     replayHref: date ? `/videos/${id}/` : undefined,
   }
@@ -27,12 +30,13 @@ const messages = videos.slice(0, 12).map(({ id, title, thumbnail, publishedAt })
 >
   <Header slot="header" />
 
-  <div class="pt-28 pb-24 px-6">
-    <div class="max-w-6xl mx-auto">
-      <h1 class="section-heading mb-12">Messages</h1>
-      <VideoGrid client:load videos={messages} />
-    </div>
+  <div class="mx-auto max-w-6xl px-6 py-12 md:py-20">
+    <p class="eyebrow">From YouTube</p>
+    <h1 class="section-heading mt-4 mb-10 text-center">Recent Videos</h1>
+    <VideoGrid client:load videos={messages} />
   </div>
+
+  {latest && <LatestService service={latest} replayHref={`/videos/${latest.id}/`} />}
 
   <Footer slot="footer" />
 </BaseLayout>

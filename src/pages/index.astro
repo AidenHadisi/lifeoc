@@ -9,7 +9,7 @@ import AboutSnippet from '../components/home/AboutSnippet.astro'
 import SundayBanner from '../components/home/SundayBanner.astro'
 import EventsSection from '../components/home/EventsSection.vue'
 import LatestService from '../components/home/LatestService.astro'
-import LatestVideos from '../components/home/LatestVideos.vue'
+import VideoGrid from '../components/videos/VideoGrid.vue'
 import videos from '../data/videos.json'
 import { format, parseISO } from 'date-fns'
 
@@ -31,10 +31,15 @@ const uploads = videos
 <BaseLayout>
   <Header slot="header" />
   <Hero replayHref={replayHref} />
+  <SundayBanner />
   <AboutSnippet />
   <EventsSection client:visible />
   {latest && <LatestService service={latest} replayHref={replayHref} />}
-  <LatestVideos client:visible videos={uploads} />
-  <SundayBanner />
+  <section id="videos" class="max-w-7xl mx-auto py-14 md:py-20 px-6 text-center">
+    <p class="eyebrow">From YouTube</p>
+    <h2 class="section-heading mb-8">Recent Videos</h2>
+    <VideoGrid client:visible videos={uploads} />
+    <a href="/videos" class="btn-outline mt-8">All videos</a>
+  </section>
   <Footer slot="footer" />
 </BaseLayout>

@@ -17,9 +17,9 @@ onMounted(() => fetchEvents(10))
 </script>
 
 <template>
-  <section class="py-24 px-6 bg-surface">
+  <section class="py-14 md:py-20 px-6 border-t border-border-default">
     <div class="max-w-6xl mx-auto">
-      <h2 class="section-heading mb-12">Upcoming Events</h2>
+      <h2 class="section-heading text-center mb-8">Upcoming Events</h2>
 
       <!-- Loading state -->
       <div v-if="loading" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -33,12 +33,12 @@ onMounted(() => fetchEvents(10))
       </div>
 
       <!-- Error state -->
-      <p v-else-if="error" class="text-text-muted text-sm">
+      <p v-else-if="error" class="text-text-muted text-sm text-center">
         Unable to load events at this time.
       </p>
 
       <!-- Empty state -->
-      <p v-else-if="weekEvents.length === 0" class="text-text-muted text-sm">
+      <p v-else-if="weekEvents.length === 0" class="text-text-muted text-sm text-center">
         No events this week. Check back soon!
       </p>
 
@@ -51,13 +51,13 @@ onMounted(() => fetchEvents(10))
         >
           <!-- Calendar date tab -->
           <div class="w-20 shrink-0 bg-accent flex flex-col items-center justify-center py-5 gap-0.5">
-            <span class="text-base font-body font-bold uppercase tracking-widest text-xs leading-none" style="color: rgba(0,0,0,0.6)">
+            <span class="text-white font-body font-bold uppercase tracking-widest text-xs leading-none">
               {{ format(parseISO(event.start), 'MMM') }}
             </span>
-            <span class="font-display text-3xl leading-none font-bold" style="color: var(--color-base)">
+            <span class="text-white font-display text-3xl leading-none font-bold">
               {{ format(parseISO(event.start), 'd') }}
             </span>
-            <span class="text-xs font-body" style="color: rgba(0,0,0,0.5)">
+            <span class="text-xs text-white font-body">
               {{ format(parseISO(event.start), 'EEE') }}
             </span>
           </div>
