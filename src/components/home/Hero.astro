@@ -1,6 +1,9 @@
 ---
-interface Props { replayHref?: string }
-const { replayHref } = Astro.props
+import { getCollection } from 'astro:content'
+
+const sermons = await getCollection('sermons')
+const [latest] = sermons.sort((a, b) => b.data.date.localeCompare(a.data.date))
+const replayHref = latest && `/videos/${latest.id}/`
 ---
 
 <section class="text-center px-5 py-14 md:py-[min(7vw,7rem)]">

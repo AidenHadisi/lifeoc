@@ -2,10 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro'
 import Header from '../components/layout/Header.astro'
 import Footer from '../components/layout/Footer.astro'
-import ServiceCard from '../components/ServiceCard.astro'
-import { getServices } from '../data/media'
-
-const services = await getServices()
+import Services from '../components/Services.astro'
 ---
 
 <BaseLayout
@@ -17,10 +14,7 @@ const services = await getServices()
   <div class="mx-auto max-w-6xl px-6 py-12 md:py-20">
     <p class="eyebrow">Life Church of Orange</p>
     <h1 class="section-heading mb-10 text-center">Sunday Services</h1>
-    <div class="divide-y divide-border-default border-t border-border-default">
-      {services.map(service => <ServiceCard service={service} />)}
-      {!services.length && <p class="py-12 text-center text-text-muted">No services available yet.</p>}
-    </div>
+    <Services />
   </div>
 
   <Footer slot="footer" />
