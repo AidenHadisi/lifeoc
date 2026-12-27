@@ -13,11 +13,14 @@ const service = {
   verses: [{ seconds: 4, reference: 'Psalm 23', translation: null }],
 }
 
-test('Monday runs use the preceding Pacific Sunday across daylight saving and year boundaries', () => {
+test('Sunday checks and the Monday fallback target the same Pacific Sunday across daylight saving and year boundaries', () => {
   assert.equal(sunday('2026-03-09T15:17:00Z'), '2026-03-08')
   assert.equal(sunday('2026-11-02T16:17:00Z'), '2026-11-01')
   assert.equal(sunday('2024-01-01T16:17:00Z'), '2023-12-31')
-  assert.throws(() => sunday('2026-03-09T06:30:00Z'), /Monday/)
+  assert.equal(sunday('2026-03-08T22:30:00Z'), '2026-03-08')
+  assert.equal(sunday('2026-03-09T06:30:00Z'), '2026-03-08')
+  assert.equal(sunday('2026-11-02T04:30:00Z'), '2026-11-01')
+  assert.throws(() => sunday('2026-03-10T15:00:00Z'), /Sunday or Monday/)
 })
 
 test('scripture is optional and multiple passages can share a timestamp', () => {
@@ -55,7 +58,7 @@ function setupPipeline(t: TestContext) {
   process.env = {}
 }
 
-test('Monday processes one public replay, saves validated Helium results and reuses them on retries, daily refreshes and pushes', async t => {
+test('Sunday waits for a public replay, saves validated Helium results and reuses them on retries, daily refreshes and pushes', async t => {
   setupPipeline(t)
   const servicesPath = '.astro/services.json'
   const path = 'src/content/sermons/sunday00001.json'
@@ -66,12 +69,13 @@ test('Monday processes one public replay, saves validated Helium results and reu
     contentDetails: { duration: 'PT10S' },
     liveStreamingDetails: { actualStartTime: '2026-12-07T05:00:00Z', actualEndTime: '2026-12-07T05:00:10Z' },
   }
+  let createdAt = '2026-12-07T16:17:00Z'
   let broadcasts = [replay]
   let finishReason = 'MAX_TOKENS'
   let calls = 0
   t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
     const { hostname, pathname, searchParams } = new URL(url)
-    if (hostname === 'api.github.com') return Response.json({ created_at: '2026-12-07T16:17:00Z' })
+    if (hostname === 'api.github.com') return Response.json({ created_at: createdAt })
     if (hostname === 'generativelanguage.googleapis.com') {
       calls++
       assert.equal(pathname, '/v1beta/models/gemini-helium:streamGenerateContent')
@@ -112,6 +116,20 @@ test('Monday processes one public replay, saves validated Helium results and reu
 
   broadcasts = []
   await assert.rejects(prepareServices(), /missing/)
+  process.env.GITHUB_OUTPUT = 'output'
+  createdAt = '2026-12-06T23:30:00Z'
+  await prepareServices()
+  broadcasts = [replay]
+  replay.status.uploadStatus = 'uploaded'
+  await prepareServices()
+  replay.status.uploadStatus = 'processed'
+  replay.contentDetails.duration = 'PT0S'
+  await prepareServices()
+  replay.contentDetails.duration = 'PT10S'
+  assert.equal(readFileSync('output', 'utf8'), 'pending=true\n'.repeat(3))
+  assert.equal(existsSync(path), false)
+  assert.equal(calls, 0)
+  createdAt = '2026-12-07T04:30:00Z'
   broadcasts = [replay, { ...replay, id: 'sunday00002' }]
   await assert.rejects(prepareServices(), /Multiple completed broadcasts/)
   broadcasts = [replay]
@@ -129,7 +147,9 @@ test('Monday processes one public replay, saves validated Helium results and reu
     { id: replay.id, title: replay.snippet.title, date: '2026-12-06', duration: 10 },
   ])
   delete process.env.GEMINI_API_KEY
+  createdAt = '2026-12-07T16:17:00Z'
   await prepareServices()
+  assert.equal(readFileSync('output', 'utf8'), 'pending=true\n'.repeat(3))
 
   delete process.env.GH_TOKEN
   process.env.DAILY_VIDEOS = 'true'
