@@ -1,4 +1,4 @@
-import { globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import { env, request, videoId, videos, youtube, type Video } from './videos.ts'
@@ -29,8 +29,10 @@ export function youtubeId(input: string) {
 }
 
 export function sunday(createdAt: string) {
-  const date = new Date(pacific.format(new Date(createdAt)) + 'T00:00:00Z')
-  if (date.getUTCDay() !== 1) throw new Error('Expected a Monday run in Pacific time')
+  const localDate = pacific.format(new Date(createdAt))
+  const date = new Date(localDate + 'T00:00:00Z')
+  if (date.getUTCDay() === 0) return localDate
+  if (date.getUTCDay() !== 1) throw new Error('Expected a Sunday or Monday run in Pacific time')
   date.setUTCDate(date.getUTCDate() - 1)
   return date.toISOString().slice(0, 10)
 }
@@ -74,8 +76,15 @@ async function selectReplay(event: string | undefined) {
       `https://api.github.com/repos/${env('GITHUB_REPOSITORY')}/actions/runs/${env('GITHUB_RUN_ID')}`,
       { headers: { Authorization: `Bearer ${env('GH_TOKEN')}` } },
     )
-    const replay = await findReplay(sunday(created_at))
-    if (!replay) throw new Error('Sunday replay is missing')
+    const date = sunday(created_at)
+    const replay = await findReplay(date)
+    if (!replay || !replay.liveStreamingDetails?.actualEndTime ||
+        replay.status.uploadStatus === 'uploaded' || replay.contentDetails.duration === 'PT0S') {
+      if (pacific.format(new Date(created_at)) !== date) {
+        throw new Error('Sunday replay is missing or still processing on Monday')
+      }
+      return null
+    }
     return replay
   }
 }
@@ -178,6 +187,11 @@ export async function prepareServices() {
   const services: { id: string; title: string; date: string; duration: number }[] = []
   const event = process.env.GITHUB_EVENT_NAME
   const replay = await selectReplay(event)
+  if (replay === null) {
+    console.log('Sunday replay is not ready. Waiting for the next scheduled check.')
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'pending=true\n')
+    return
+  }
   const archive = await videos(ids.filter(id => id !== replay?.id))
   if (replay) archive.push(replay)
   for (const video of archive) {

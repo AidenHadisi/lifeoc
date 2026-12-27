@@ -16,6 +16,8 @@ on:
         type: boolean
         default: false
   schedule:
+    - cron: '30 15,17,20 * * 0'
+      timezone: America/Los_Angeles
     - cron: '17 8 * * 1'
       timezone: America/Los_Angeles
     - cron: '17 16 * * *'
@@ -55,6 +57,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Prepare services
+        id: services
         run: node scripts/sermons.ts
         env:
           YOUTUBE_URL: ${{ inputs.youtube_url }}
@@ -72,6 +75,7 @@ jobs:
           PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
 
       - name: Build
+        if: steps.services.outputs.pending != 'true'
         run: pnpm build
         env:
           PUBLIC_GOOGLE_API_KEY: ${{ secrets.PUBLIC_GOOGLE_API_KEY }}
@@ -79,7 +83,7 @@ jobs:
           PUBLIC_FORMSPREE_ENDPOINT: ${{ secrets.PUBLIC_FORMSPREE_ENDPOINT }}
 
       - name: Save generated content
-        if: github.event_name != 'push'
+        if: github.event_name != 'push' && steps.services.outputs.pending != 'true'
         run: |
           while IFS= read -r file; do
             id=$(basename "$file" .json)
@@ -95,6 +99,7 @@ jobs:
           fi
 
       - name: Deploy via FTP
+        if: steps.services.outputs.pending != 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_HOST }}
