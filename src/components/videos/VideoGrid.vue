@@ -7,7 +7,6 @@ interface Message {
   title: string
   thumbnail: string
   displayDate: string
-  replayHref?: string
 }
 
 defineProps<{ videos: Message[] }>()
@@ -16,7 +15,6 @@ const dialog = ref<HTMLDialogElement | null>(null)
 const activeVideo = ref<Message | null>(null)
 
 function openVideo(video: Message) {
-  if (video.replayHref) return
   activeVideo.value = video
   dialog.value?.showModal()
 }
@@ -34,12 +32,11 @@ function openVideo(video: Message) {
       class="grid gap-x-6 gap-y-10 sm:grid-cols-2"
       :class="videos.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'"
     >
-      <component
-        :is="video.replayHref ? 'a' : 'button'"
+      <button
+        type="button"
         v-for="video in videos"
         :key="video.id"
         class="group flex min-w-0 cursor-pointer flex-col text-center"
-        :href="video.replayHref"
         @click="openVideo(video)"
       >
         <div class="relative aspect-video w-full overflow-hidden rounded-xl">
@@ -65,7 +62,7 @@ function openVideo(video: Message) {
             {{ video.title }}
           </h3>
         </div>
-      </component>
+      </button>
     </div>
 
     <dialog

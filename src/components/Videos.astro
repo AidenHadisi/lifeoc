@@ -1,0 +1,25 @@
+---
+import { getCollection } from 'astro:content'
+import { format, parseISO } from 'date-fns'
+import videos from '../data/videos.json'
+import VideoGrid from './videos/VideoGrid.vue'
+
+interface Props {
+  limit: number
+}
+
+const { limit } = Astro.props
+const services = await getCollection('sermons')
+const serviceIds = new Set(services.map(service => service.id))
+const clips = videos
+  .filter(video => !video.isLivestream && !serviceIds.has(video.id))
+  .slice(0, limit)
+  .map(({ id, title, thumbnail, publishedAt }) => ({
+    id,
+    thumbnail,
+    title: title.replace(/(^|\s)#/g, '$1').trim() || title,
+    displayDate: format(parseISO(publishedAt), 'MMM d, yyyy'),
+  }))
+---
+
+<VideoGrid client:visible videos={clips} />

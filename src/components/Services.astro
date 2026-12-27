@@ -1,0 +1,27 @@
+---
+import { getCollection } from 'astro:content'
+import ServiceCard from './ServiceCard.astro'
+
+interface Props {
+  limit?: number
+}
+
+const { limit } = Astro.props
+const sermons = await getCollection('sermons')
+const services = sermons.sort((a, b) => b.data.date.localeCompare(a.data.date)).slice(0, limit)
+---
+
+{limit === 1 ? (
+  services.length > 0 && (
+    <section id="services" class="bg-surface py-14 md:py-20 px-6">
+      <div class="max-w-6xl mx-auto">
+        <ServiceCard service={services[0]} featured />
+      </div>
+    </section>
+  )
+) : (
+  <div class="divide-y divide-border-default border-t border-border-default">
+    {services.map(service => <ServiceCard service={service} />)}
+    {!services.length && <p class="py-12 text-center text-text-muted">No services available yet.</p>}
+  </div>
+)}
