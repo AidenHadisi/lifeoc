@@ -3,6 +3,7 @@ import Logo from './Logo.astro'
 
 const navLinks = [
   { href: '/', label: 'Home' },
+  { href: '/services', label: 'Services' },
   { href: '/videos', label: 'Videos' },
   { href: '/contact', label: 'Contact' },
 ]
@@ -12,7 +13,7 @@ const normalizedPath = Astro.url.pathname.replace(/\/$/, '') || '/'
 <header class="sticky top-0 z-50 bg-base border-b border-border-default">
   <nav class="max-w-7xl mx-auto px-4 sm:px-6 py-3 md:py-5 flex flex-wrap items-center justify-between gap-3">
     <Logo />
-    <ul class="order-last w-full flex justify-around md:order-none md:w-auto md:gap-10">
+    <ul class="order-last w-full flex justify-around md:order-none md:w-auto md:gap-6 lg:gap-10">
       {navLinks.map(({ href, label }) => (
         <li>
           <a

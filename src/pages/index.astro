@@ -1,6 +1,6 @@
 ---
 // src/pages/index.astro
-import { getCollection } from 'astro:content'
+import { getClips, getServices } from '../data/media'
 import BaseLayout from '../layouts/BaseLayout.astro'
 import Header from '../components/layout/Header.astro'
 import Footer from '../components/layout/Footer.astro'
@@ -8,24 +8,13 @@ import Hero from '../components/home/Hero.astro'
 import AboutSnippet from '../components/home/AboutSnippet.astro'
 import SundayBanner from '../components/home/SundayBanner.astro'
 import EventsSection from '../components/home/EventsSection.vue'
-import LatestService from '../components/home/LatestService.astro'
+import ServiceCard from '../components/ServiceCard.astro'
 import VideoGrid from '../components/videos/VideoGrid.vue'
-import videos from '../data/videos.json'
-import { format, parseISO } from 'date-fns'
 
-const services = await getCollection('sermons')
-const [latest] = services.sort((a, b) => b.data.date.localeCompare(a.data.date))
+const services = await getServices()
+const [latest] = services
 const replayHref = latest && `/videos/${latest.id}/`
-const serviceIds = new Set(services.map(service => service.id))
-const uploads = videos
-  .filter(video => !video.isLivestream && !serviceIds.has(video.id))
-  .slice(0, 4)
-  .map(({ id, title, thumbnail, publishedAt }) => ({
-    id,
-    thumbnail,
-    title: title.replace(/(^|\s)#/g, '$1').trim() || title,
-    displayDate: format(parseISO(publishedAt), 'MMM d, yyyy'),
-  }))
+const uploads = getClips(services, 4)
 ---
 
 <BaseLayout>
@@ -34,7 +23,13 @@ const uploads = videos
   <SundayBanner />
   <AboutSnippet />
   <EventsSection client:visible />
-  {latest && <LatestService service={latest} replayHref={replayHref} />}
+  {latest && (
+    <section id="services" class="bg-surface py-14 md:py-20 px-6">
+      <div class="max-w-6xl mx-auto">
+        <ServiceCard service={latest} featured />
+      </div>
+    </section>
+  )}
   <section id="videos" class="max-w-7xl mx-auto py-14 md:py-20 px-6 text-center">
     <p class="eyebrow">From YouTube</p>
     <h2 class="section-heading mb-8">Recent Videos</h2>
