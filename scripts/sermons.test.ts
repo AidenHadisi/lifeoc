@@ -94,9 +94,11 @@ test('Sunday waits for a public replay, saves validated Helium results and reuse
       ])
     }
     assert.equal(hostname, 'www.googleapis.com')
-    if (pathname === '/youtube/v3/search') {
-      assert.equal(searchParams.get('eventType'), 'completed')
-      return Response.json({ items: broadcasts.map(({ id }) => ({ id: { videoId: id } })) })
+    if (pathname === '/youtube/v3/channels') {
+      return Response.json({ items: [{ contentDetails: { relatedPlaylists: { uploads: 'playlist' } } }] })
+    }
+    if (pathname === '/youtube/v3/playlistItems') {
+      return Response.json({ items: broadcasts.map(({ id }) => ({ contentDetails: { videoId: id } })) })
     }
     assert.equal(pathname, '/youtube/v3/videos')
     const ids = searchParams.get('id')?.split(',') ?? []

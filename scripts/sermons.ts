@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
-import { env, request, videoId, videos, youtube, type Video } from './videos.ts'
+import { recentUploadIds, videos, type Video } from './videos.ts'
 
 interface Service {
   transcript: { seconds: number; text: string }[]
@@ -10,6 +10,7 @@ interface Service {
   verses: { seconds: number; reference: string; translation: string | null }[]
 }
 
+const videoId = /^[\w-]{11}$/
 const servicesDir = 'src/content/sermons'
 const pacific = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', dateStyle: 'short' })
 
@@ -37,24 +38,9 @@ export function sunday(createdAt: string) {
 }
 
 async function findReplay(date: string) {
-  const ids = new Set<string>()
-  let pageToken: string | undefined
-  do {
-    const page = await youtube('search', {
-      part: 'snippet',
-      fields: 'nextPageToken,items(id/videoId)',
-      type: 'video',
-      eventType: 'completed',
-      order: 'date',
-      maxResults: '50',
-      channelId: env('PUBLIC_YOUTUBE_CHANNEL_ID'),
-      ...(pageToken && { pageToken }),
-    })
-    for (const item of page.items) ids.add(item.id.videoId)
-    pageToken = page.nextPageToken
-  } while (pageToken)
-
-  const matches = (await videos([...ids])).filter(video =>
+  const uploads = await videos(await recentUploadIds())
+  const matches = uploads.filter(video =>
+    video.liveStreamingDetails?.actualEndTime &&
     video.liveStreamingDetails?.actualStartTime &&
     pacific.format(new Date(video.liveStreamingDetails.actualStartTime)) === date,
   )
@@ -73,7 +59,7 @@ async function selectReplay(args: string[]) {
   if (command === 'sunday' && value && args.length === 2) {
     const date = sunday(value)
     const replay = await findReplay(date)
-    if (!replay?.liveStreamingDetails?.actualEndTime || durationSeconds(replay) === 0) {
+    if (!replay || durationSeconds(replay) === 0) {
       if (pacific.format(new Date(value)) !== date) {
         throw new Error('Sunday replay is missing or still processing on Monday')
       }
@@ -140,14 +126,9 @@ async function generateService(id: string, duration: number): Promise<unknown> {
   })
 
   // Without alt=sse the streamed response is a JSON array of chunks.
-  const chunks: {
-    candidates?: {
-      finishReason?: string
-      content?: { parts?: { thought?: boolean; text?: string }[] }
-    }[]
-  }[] = await request('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent', {
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent', {
     method: 'POST',
-    headers: { 'x-goog-api-key': env('GEMINI_API_KEY'), 'Content-Type': 'application/json' },
+    headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY!, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{
         parts: [
@@ -165,6 +146,13 @@ If unable to access the replay, return empty arrays and explain in summary.` },
     }),
   })
 
+  if (!response.ok) throw new Error(`Gemini HTTP ${response.status}`)
+  const chunks: {
+    candidates?: {
+      finishReason?: string
+      content?: { parts?: { thought?: boolean; text?: string }[] }
+    }[]
+  }[] = await response.json()
   if (chunks.at(-1)?.candidates?.[0]?.finishReason !== 'STOP') {
     throw new Error('Helium did not finish the service')
   }
@@ -190,7 +178,7 @@ export async function updateService(...args: string[]) {
   // YouTube can leave playable, ended broadcasts marked "uploaded" for hours.
   const ready = status.uploadStatus === 'processed' ||
     (status.uploadStatus === 'uploaded' && liveStreamingDetails?.actualEndTime && duration > 0)
-  if (!videoId.test(id) || snippet.channelId !== env('PUBLIC_YOUTUBE_CHANNEL_ID') ||
+  if (!videoId.test(id) || snippet.channelId !== process.env.PUBLIC_YOUTUBE_CHANNEL_ID ||
     status.privacyStatus !== 'public' || !status.embeddable || !ready || !duration || !snippet.title.trim() ||
     !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
     throw new Error('Service unavailable. Choose a public, embeddable Life OC video that is ready for playback.')

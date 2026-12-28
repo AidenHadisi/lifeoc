@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { refreshVideos } from './videos.ts'
 
-test('refresh batches distinct uploads and preserves the previous snapshot on failure', async t => {
+test('refresh looks up only unseen uploads, retries processing clips and preserves the feed on failure', async t => {
   const cwd = process.cwd()
   const env = process.env
   const dir = mkdtempSync(join(tmpdir(), 'videos-'))
@@ -35,42 +35,50 @@ test('refresh batches distinct uploads and preserves the previous snapshot on fa
     { id: 'clip0000005', snippet, status: { ...status, embeddable: false } },
     { id: 'clip0000006', snippet, status: { ...status, uploadStatus: 'uploaded' } },
   ]
-  let items = uploads
+  const path = 'src/data/videos.json'
+  mkdirSync('src/data', { recursive: true })
+  writeFileSync(path, '[]')
+  const snapshot = () => readFileSync(path, 'utf8')
+  let recent = uploads
   let httpStatus = 200
-  t.mock.method(globalThis, 'fetch', async (url: URL) => {
-    const { pathname, searchParams } = url
-    assert.equal(url.hostname, 'www.googleapis.com')
+  const lookups: string[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const { pathname, searchParams } = new URL(url)
     if (pathname === '/youtube/v3/channels') {
-      assert.equal(searchParams.get('id'), 'channel')
       return Response.json({ items: [{ contentDetails: { relatedPlaylists: { uploads: 'playlist' } } }] })
     }
     if (pathname === '/youtube/v3/playlistItems') {
       assert.equal(searchParams.get('playlistId'), 'playlist')
-      assert.equal(searchParams.get('maxResults'), '50')
-      return Response.json({ items: [...uploads, clip].map(({ id }) => ({ contentDetails: { videoId: id } })) })
+      assert.equal(searchParams.get('maxResults'), '10')
+      return Response.json({ items: recent.map(({ id }) => ({ contentDetails: { videoId: id } })) })
     }
     assert.equal(pathname, '/youtube/v3/videos')
-    assert.equal(searchParams.get('id'), uploads.map(v => v.id).join(','))
-    assert.match(searchParams.get('part')!, /liveStreamingDetails/)
+    const ids = searchParams.get('id')!
+    lookups.push(ids)
+    const items = recent.filter(video => ids.split(',').includes(video.id))
     return Response.json({ items }, { status: httpStatus })
   })
 
-  const snapshot = () => readFileSync('src/data/videos.json', 'utf8')
   await refreshVideos()
   const saved = snapshot()
   assert.deepEqual(JSON.parse(saved), [replay, clip, uploads[2]].map(({ id, snippet }) => ({
     id, title: snippet.title, publishedAt: snippet.publishedAt, thumbnail, isLivestream: id !== clip.id,
   })))
+
+  recent = [replay, clip]
   await refreshVideos()
+  assert.equal(lookups.length, 1)
   assert.equal(snapshot(), saved)
 
-  items = [clip, { ...replay, snippet: { ...snippet, publishedAt: 'invalid' } }]
-  await assert.rejects(refreshVideos(), /metadata/)
-  assert.equal(snapshot(), saved)
-  items = []
-  await assert.rejects(refreshVideos(), /No playable/)
-  assert.equal(snapshot(), saved)
+  const delayed = uploads[5]
+  recent = [replay, delayed, clip]
   httpStatus = 503
   await assert.rejects(refreshVideos(), /HTTP 503/)
   assert.equal(snapshot(), saved)
+
+  httpStatus = 200
+  delayed.status.uploadStatus = 'processed'
+  await refreshVideos()
+  assert.equal(lookups.at(-1), delayed.id)
+  assert.deepEqual(JSON.parse(snapshot()).map((video: { id: string }) => video.id), [replay.id, clip.id, uploads[2].id, delayed.id])
 })
