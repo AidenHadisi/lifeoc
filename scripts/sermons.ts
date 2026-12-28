@@ -1,5 +1,4 @@
-import { appendFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 import { env, request, videoId, videos, youtube, type Video } from './videos.ts'
 
@@ -64,7 +63,6 @@ async function findReplay(date: string) {
 }
 
 async function selectReplay(args: string[]) {
-  if (!args.length) return
   const [command, value, flag] = args
   if (command === 'video' && value && (args.length === 2 || (args.length === 3 && flag === '--regenerate'))) {
     const id = youtubeId(value)
@@ -83,7 +81,7 @@ async function selectReplay(args: string[]) {
     }
     return replay
   }
-  throw new Error('Usage: node scripts/sermons.ts [sunday <timestamp> | video <url> [--regenerate]]')
+  throw new Error('Usage: node scripts/sermons.ts sunday <timestamp> | video <url> [--regenerate]')
 }
 
 function durationSeconds(video: Video) {
@@ -93,7 +91,7 @@ function durationSeconds(video: Video) {
   return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
 }
 
-export function validateService(input: unknown, duration: number) {
+export function validateService(input: unknown, duration: number): asserts input is Service {
   const service = input as Partial<Service> | null
   const nonempty = (value: unknown) => typeof value === 'string' && Boolean(value.trim())
   if (!service || !nonempty(service.summary) || !Array.isArray(service.keyTakeaways) ||
@@ -179,46 +177,34 @@ If unable to access the replay, return empty arrays and explain in summary.` },
   }
 }
 
-export async function prepareServices(...args: string[]) {
-  const replay = await selectReplay(args)
-  if (replay === null) return 'pending'
-  const regenerate = args[2] === '--regenerate'
-
-  const ids = globSync(`${servicesDir}/*.json`).map(path => basename(path, '.json')).filter(id => videoId.test(id))
-  const services: { id: string; title: string; date: string; duration: number }[] = []
-  const archive = await videos(ids.filter(id => id !== replay?.id))
-  if (replay) archive.push(replay)
-  for (const video of archive) {
-    const { id, snippet, status, liveStreamingDetails } = video
-    const start = liveStreamingDetails ? liveStreamingDetails.actualStartTime : snippet.publishedAt
-    // YouTube can leave playable, ended broadcasts marked "uploaded" for hours.
-    const ready = status.uploadStatus === 'processed' ||
-      (status.uploadStatus === 'uploaded' && liveStreamingDetails?.actualEndTime && durationSeconds(video) > 0)
-    if (!videoId.test(id) || snippet.channelId !== env('PUBLIC_YOUTUBE_CHANNEL_ID') ||
-      status.privacyStatus !== 'public' || !status.embeddable || !ready ||
-      !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
-      if (id === replay?.id) throw new Error('Service unavailable. Choose a public, embeddable Life OC video that is ready for playback.')
-      continue
-    }
-
-    const duration = durationSeconds(video)
-    const path = `${servicesDir}/${id}.json`
-    const saved = ids.includes(id)
-    const generate = !saved || (regenerate && id === replay?.id)
-    const service: unknown = generate ? await generateService(id, duration) : JSON.parse(readFileSync(path, 'utf8'))
-    validateService(service, duration)
-    if (generate) {
-      mkdirSync(servicesDir, { recursive: true })
-      writeFileSync(path, JSON.stringify(service, null, 2) + '\n', { flag: saved ? 'w' : 'wx' })
-    }
-    services.push({ id, title: snippet.title, date: pacific.format(new Date(start)), duration })
+export async function updateService(...args: string[]) {
+  const video = await selectReplay(args)
+  if (!video) {
+    console.log('Sunday replay is not ready. Waiting for the next scheduled check.')
+    return
   }
 
-  mkdirSync('.astro', { recursive: true })
-  writeFileSync('.astro/services.json', JSON.stringify(services))
+  const { id, snippet, status, liveStreamingDetails } = video
+  const start = liveStreamingDetails ? liveStreamingDetails.actualStartTime : snippet.publishedAt
+  const duration = durationSeconds(video)
+  // YouTube can leave playable, ended broadcasts marked "uploaded" for hours.
+  const ready = status.uploadStatus === 'processed' ||
+    (status.uploadStatus === 'uploaded' && liveStreamingDetails?.actualEndTime && duration > 0)
+  if (!videoId.test(id) || snippet.channelId !== env('PUBLIC_YOUTUBE_CHANNEL_ID') ||
+    status.privacyStatus !== 'public' || !status.embeddable || !ready || !duration || !snippet.title.trim() ||
+    !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
+    throw new Error('Service unavailable. Choose a public, embeddable Life OC video that is ready for playback.')
+  }
+
+  const path = `${servicesDir}/${id}.json`
+  const date = pacific.format(new Date(start))
+  const notes: unknown = existsSync(path) && args[2] !== '--regenerate'
+    ? JSON.parse(readFileSync(path, 'utf8'))
+    : await generateService(id, duration)
+  validateService(notes, duration)
+  const service = { ...notes, title: snippet.title, date, duration }
+  mkdirSync(servicesDir, { recursive: true })
+  writeFileSync(path, JSON.stringify(service, null, 2) + '\n')
 }
 
-if (import.meta.main && await prepareServices(...process.argv.slice(2)) === 'pending') {
-  console.log('Sunday replay is not ready. Waiting for the next scheduled check.')
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'pending=true\n')
-}
+if (import.meta.main) await updateService(...process.argv.slice(2))
