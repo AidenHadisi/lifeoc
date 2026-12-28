@@ -79,7 +79,7 @@ async function selectReplay(event: string | undefined) {
     const date = sunday(created_at)
     const replay = await findReplay(date)
     if (!replay || !replay.liveStreamingDetails?.actualEndTime ||
-        replay.status.uploadStatus === 'uploaded' || replay.contentDetails.duration === 'PT0S') {
+        durationSeconds(replay) === 0) {
       if (pacific.format(new Date(created_at)) !== date) {
         throw new Error('Sunday replay is missing or still processing on Monday')
       }
@@ -197,10 +197,13 @@ export async function prepareServices() {
   for (const video of archive) {
     const { id, snippet, status, liveStreamingDetails } = video
     const start = liveStreamingDetails ? liveStreamingDetails.actualStartTime : snippet.publishedAt
+    // YouTube can leave playable, ended broadcasts marked "uploaded" for hours.
+    const ready = status.uploadStatus === 'processed' ||
+      (status.uploadStatus === 'uploaded' && liveStreamingDetails?.actualEndTime && durationSeconds(video) > 0)
     if (!videoId.test(id) || snippet.channelId !== env('PUBLIC_YOUTUBE_CHANNEL_ID') ||
-      status.privacyStatus !== 'public' || !status.embeddable || status.uploadStatus !== 'processed' ||
+      status.privacyStatus !== 'public' || !status.embeddable || !ready ||
       !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
-      if (id === replay?.id) throw new Error('Service unavailable. Choose a public, processed, embeddable Life OC video.')
+      if (id === replay?.id) throw new Error('Service unavailable. Choose a public, embeddable Life OC video that is ready for playback.')
       continue
     }
 

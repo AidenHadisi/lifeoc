@@ -121,8 +121,10 @@ test('Sunday waits for a public replay, saves validated Helium results and reuse
   await prepareServices()
   broadcasts = [replay]
   replay.status.uploadStatus = 'uploaded'
+  const end = replay.liveStreamingDetails.actualEndTime
+  replay.liveStreamingDetails.actualEndTime = ''
   await prepareServices()
-  replay.status.uploadStatus = 'processed'
+  replay.liveStreamingDetails.actualEndTime = end
   replay.contentDetails.duration = 'PT0S'
   await prepareServices()
   replay.contentDetails.duration = 'PT10S'
@@ -146,6 +148,7 @@ test('Sunday waits for a public replay, saves validated Helium results and reuse
   assert.deepEqual(JSON.parse(readFileSync(servicesPath, 'utf8')), [
     { id: replay.id, title: replay.snippet.title, date: '2026-12-06', duration: 10 },
   ])
+  replay.status.uploadStatus = 'processed'
   delete process.env.GEMINI_API_KEY
   createdAt = '2026-12-07T16:17:00Z'
   await prepareServices()
@@ -196,6 +199,7 @@ test('manual generation verifies ownership, skips duplicates and replaces only t
     keyTakeaways: service.keyTakeaways,
     summary: 'Version 1',
   }
+  let uploadStatus = 'uploaded'
   let channelId = 'other'
   let calls = 0
   let complete = true
@@ -212,7 +216,7 @@ test('manual generation verifies ownership, skips duplicates and replaces only t
     return Response.json({ items: searchParams.get('id')?.split(',').map(id => ({
       id,
       snippet: { channelId, title: 'Special service', publishedAt: '2026-12-17T02:00:00Z', liveBroadcastContent: 'none' },
-      status: { privacyStatus: 'public', embeddable: true, uploadStatus: 'processed' },
+      status: { privacyStatus: 'public', embeddable: true, uploadStatus },
       contentDetails: { duration: 'PT10M' },
     })) })
   })
@@ -220,6 +224,8 @@ test('manual generation verifies ownership, skips duplicates and replaces only t
   await assert.rejects(prepareServices(), /unavailable/)
   assert.equal(calls, 0)
   channelId = mockEnv.PUBLIC_YOUTUBE_CHANNEL_ID
+  await assert.rejects(prepareServices(), /unavailable/)
+  uploadStatus = 'processed'
   await prepareServices()
   const path = 'src/content/sermons/jmGdqWNyk1g.json'
   const original = readFileSync(path, 'utf8')
