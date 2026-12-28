@@ -18,7 +18,6 @@ on:
       timezone: America/Los_Angeles
 
 permissions:
-  actions: read
   contents: write
 
 jobs:
@@ -42,17 +41,13 @@ jobs:
 
       - name: Check Sunday replay
         if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          created_at=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
-          node scripts/sermons.ts sunday "$created_at"
+        run: node scripts/sermons.ts
 
       - name: Process selected service
         if: github.event_name == 'workflow_dispatch'
         env:
           YOUTUBE_URL: ${{ inputs.youtube_url }}
-        run: node scripts/sermons.ts video "$YOUTUBE_URL" ${{ inputs.regenerate && '--regenerate' || '' }}
+        run: node scripts/sermons.ts "$YOUTUBE_URL" ${{ inputs.regenerate && '--regenerate' || '' }}
 
       - name: Save services
         id: save

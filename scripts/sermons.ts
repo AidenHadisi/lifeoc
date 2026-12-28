@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 
 import { recentUploadIds, videos, type Video } from './videos.ts'
 
@@ -15,25 +15,19 @@ const servicesDir = 'src/content/sermons'
 const pacific = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', dateStyle: 'short' })
 
 export function youtubeId(input: string) {
-  const url = new URL(input)
-  let id: string | null = null
-  if (url.hostname === 'youtu.be') {
-    id = url.pathname.slice(1)
-  } else if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)) {
-    id = url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/live\/([\w-]+)\/?$/)?.[1] ?? null
-  }
-  if (!['http:', 'https:'].includes(url.protocol) || !id || !videoId.test(id)) {
+  const { hostname, pathname, searchParams, protocol } = new URL(input)
+  const id = hostname === 'youtu.be' ? pathname.slice(1)
+    : pathname === '/watch' ? searchParams.get('v') : pathname.match(/^\/live\/([\w-]+)\/?$/)?.[1]
+  if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'].includes(hostname) ||
+    !['http:', 'https:'].includes(protocol) || !id || !videoId.test(id)) {
     throw new Error('Enter a YouTube watch, live or youtu.be URL')
   }
   return id
 }
 
-export function sunday(createdAt: string) {
-  const localDate = pacific.format(new Date(createdAt))
-  const date = new Date(localDate + 'T00:00:00Z')
-  if (date.getUTCDay() === 0) return localDate
-  if (date.getUTCDay() !== 1) throw new Error('Expected a Sunday or Monday run in Pacific time')
-  date.setUTCDate(date.getUTCDate() - 1)
+export function sunday(today: string) {
+  const date = new Date(today)
+  date.setUTCDate(date.getUTCDate() - date.getUTCDay())
   return date.toISOString().slice(0, 10)
 }
 
@@ -48,28 +42,6 @@ async function findReplay(date: string) {
   return matches[0]
 }
 
-async function selectReplay(args: string[]) {
-  const [command, value, flag] = args
-  if (command === 'video' && value && (args.length === 2 || (args.length === 3 && flag === '--regenerate'))) {
-    const id = youtubeId(value)
-    const [video] = await videos([id])
-    if (video?.id !== id) throw new Error('YouTube video not found')
-    return video
-  }
-  if (command === 'sunday' && value && args.length === 2) {
-    const date = sunday(value)
-    const replay = await findReplay(date)
-    if (!replay || durationSeconds(replay) === 0) {
-      if (pacific.format(new Date(value)) !== date) {
-        throw new Error('Sunday replay is missing or still processing on Monday')
-      }
-      return null
-    }
-    return replay
-  }
-  throw new Error('Usage: node scripts/sermons.ts sunday <timestamp> | video <url> [--regenerate]')
-}
-
 function durationSeconds(video: Video) {
   const match = video.contentDetails.duration.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/)
   if (!match) throw new Error('Invalid YouTube replay duration')
@@ -77,21 +49,11 @@ function durationSeconds(video: Video) {
   return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
 }
 
-export function validateService(input: unknown, duration: number): asserts input is Service {
-  const service = input as Partial<Service> | null
-  const nonempty = (value: unknown) => typeof value === 'string' && Boolean(value.trim())
-  if (!service || !nonempty(service.summary) || !Array.isArray(service.keyTakeaways) ||
-    !service.keyTakeaways.length || !service.keyTakeaways.every(nonempty) ||
-    !Array.isArray(service.transcript) || !service.transcript.length ||
-    !Array.isArray(service.chapters) || !service.chapters.length || !Array.isArray(service.verses)) {
-    throw new Error('Incomplete Sunday service')
-  }
-
+export function validateService(service: Service, duration: number) {
+  if (!service.transcript.length || !service.summary.trim()) throw new Error('Empty service')
   for (const entries of [service.transcript, service.chapters, service.verses]) {
     let previous = -1
-    for (const entry of entries) {
-      const seconds = entry?.seconds
-      // Multiple passages can be cited together.
+    for (const { seconds } of entries) {
       if (!Number.isInteger(seconds) || seconds < 0 || seconds >= duration ||
         seconds < previous || (seconds === previous && entries !== service.verses)) {
         throw new Error('Invalid or out-of-order replay timestamp')
@@ -99,19 +61,13 @@ export function validateService(input: unknown, duration: number): asserts input
       previous = seconds
     }
   }
-  if (service.transcript.some(cue => !nonempty(cue.text)) ||
-    service.chapters.some(chapter => !nonempty(chapter.title)) ||
-    service.verses.some(verse => !nonempty(verse.reference) ||
-      (verse.translation !== null && !nonempty(verse.translation)))) {
-    throw new Error('Empty transcript, chapter or scripture entry')
-  }
 }
 
 function objectSchema(properties: Record<string, unknown>) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
 }
 
-async function generateService(id: string, duration: number): Promise<unknown> {
+async function generateService(id: string, duration: number): Promise<Service> {
   const text = { type: 'string' }
   const seconds = { type: 'integer' }
   const schema = objectSchema({
@@ -158,40 +114,41 @@ If unable to access the replay, return empty arrays and explain in summary.` },
   }
   const output = chunks.flatMap(chunk => chunk.candidates?.[0]?.content?.parts ?? [])
     .filter(part => !part.thought).map(part => part.text).join('')
-  try {
-    return JSON.parse(output)
-  } catch {
-    throw new Error('Invalid Helium service JSON')
-  }
+  return JSON.parse(output)
 }
 
-export async function updateService(...args: string[]) {
-  const video = await selectReplay(args)
-  if (!video) {
+export async function updateService(url?: string, flag?: string) {
+  const today = pacific.format(new Date())
+  const date = sunday(today)
+  const video = url ? (await videos([youtubeId(url)]))[0] : await findReplay(date)
+  const duration = video ? durationSeconds(video) : 0
+  if (!video || !duration) {
+    if (url) throw new Error('YouTube video not found or still processing')
+    if (date !== today) throw new Error('Sunday replay is missing or still processing')
     console.log('Sunday replay is not ready. Waiting for the next scheduled check.')
     return
   }
 
-  const { id, snippet, status, liveStreamingDetails } = video
-  const start = liveStreamingDetails ? liveStreamingDetails.actualStartTime : snippet.publishedAt
-  const duration = durationSeconds(video)
-  // YouTube can leave playable, ended broadcasts marked "uploaded" for hours.
-  const ready = status.uploadStatus === 'processed' ||
-    (status.uploadStatus === 'uploaded' && liveStreamingDetails?.actualEndTime && duration > 0)
-  if (!videoId.test(id) || snippet.channelId !== process.env.PUBLIC_YOUTUBE_CHANNEL_ID ||
-    status.privacyStatus !== 'public' || !status.embeddable || !ready || !duration || !snippet.title.trim() ||
-    !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
-    throw new Error('Service unavailable. Choose a public, embeddable Life OC video that is ready for playback.')
+  const { id, snippet, status, liveStreamingDetails: live } = video
+  const path = `${servicesDir}/${id}.json`
+  if (existsSync(path) && flag !== '--regenerate') {
+    console.log('Service already generated')
+    return
   }
 
-  const path = `${servicesDir}/${id}.json`
-  const date = pacific.format(new Date(start))
-  const notes: unknown = existsSync(path) && args[2] !== '--regenerate'
-    ? JSON.parse(readFileSync(path, 'utf8'))
-    : await generateService(id, duration)
+  // Ended broadcasts can remain marked "uploaded" for hours.
+  const ready = live
+    ? live.actualEndTime && ['processed', 'uploaded'].includes(status.uploadStatus)
+    : snippet.liveBroadcastContent === 'none' && status.uploadStatus === 'processed'
+  const start = live ? live.actualStartTime : snippet.publishedAt
+  if (snippet.channelId !== process.env.PUBLIC_YOUTUBE_CHANNEL_ID || status.privacyStatus !== 'public' ||
+    !status.embeddable || !ready || !start) {
+    throw new Error('Service unavailable. Choose a public, embeddable Life OC replay.')
+  }
+
+  const notes = await generateService(id, duration)
   validateService(notes, duration)
-  const service = { ...notes, title: snippet.title, date, duration }
-  mkdirSync(servicesDir, { recursive: true })
+  const service = { ...notes, title: snippet.title, date: pacific.format(new Date(start)), duration }
   writeFileSync(path, JSON.stringify(service, null, 2) + '\n')
 }
 
