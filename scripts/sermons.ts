@@ -63,23 +63,40 @@ export function validateService(service: Service, duration: number) {
   }
 }
 
-function objectSchema(properties: Record<string, unknown>) {
-  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
-}
-
 async function generateService(id: string, duration: number): Promise<Service> {
   const text = { type: 'string' }
   const seconds = { type: 'integer' }
-  const schema = objectSchema({
-    transcript: { type: 'array', items: objectSchema({ seconds, text }) },
-    summary: text,
-    keyTakeaways: { type: 'array', items: text },
-    chapters: { type: 'array', items: objectSchema({ seconds, title: text }) },
-    verses: {
-      type: 'array',
-      items: objectSchema({ seconds, reference: text, translation: { type: ['string', 'null'] } }),
+  const schema = {
+    type: 'object',
+    required: ['transcript', 'summary', 'keyTakeaways', 'chapters', 'verses'],
+    additionalProperties: false,
+    properties: {
+      transcript: {
+        type: 'array',
+        items: {
+          type: 'object', properties: { seconds, text },
+          required: ['seconds', 'text'], additionalProperties: false,
+        },
+      },
+      summary: text,
+      keyTakeaways: { type: 'array', items: text },
+      chapters: {
+        type: 'array',
+        items: {
+          type: 'object', properties: { seconds, title: text },
+          required: ['seconds', 'title'], additionalProperties: false,
+        },
+      },
+      verses: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { seconds, reference: text, translation: { type: ['string', 'null'] } },
+          required: ['seconds', 'reference', 'translation'], additionalProperties: false,
+        },
+      },
     },
-  })
+  }
 
   // Without alt=sse the streamed response is a JSON array of chunks.
   const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent', {
