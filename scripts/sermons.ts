@@ -63,30 +63,27 @@ async function findReplay(date: string) {
   return matches[0]
 }
 
-async function selectReplay(event: string | undefined) {
-  if (process.env.DAILY_VIDEOS === 'true') return
-  if (event === 'workflow_dispatch') {
-    const id = youtubeId(env('YOUTUBE_URL'))
+async function selectReplay(args: string[]) {
+  if (!args.length) return
+  const [command, value, flag] = args
+  if (command === 'video' && value && (args.length === 2 || (args.length === 3 && flag === '--regenerate'))) {
+    const id = youtubeId(value)
     const [video] = await videos([id])
     if (video?.id !== id) throw new Error('YouTube video not found')
     return video
   }
-  if (event === 'schedule') {
-    const { created_at } = await request(
-      `https://api.github.com/repos/${env('GITHUB_REPOSITORY')}/actions/runs/${env('GITHUB_RUN_ID')}`,
-      { headers: { Authorization: `Bearer ${env('GH_TOKEN')}` } },
-    )
-    const date = sunday(created_at)
+  if (command === 'sunday' && value && args.length === 2) {
+    const date = sunday(value)
     const replay = await findReplay(date)
-    if (!replay || !replay.liveStreamingDetails?.actualEndTime ||
-        durationSeconds(replay) === 0) {
-      if (pacific.format(new Date(created_at)) !== date) {
+    if (!replay?.liveStreamingDetails?.actualEndTime || durationSeconds(replay) === 0) {
+      if (pacific.format(new Date(value)) !== date) {
         throw new Error('Sunday replay is missing or still processing on Monday')
       }
       return null
     }
     return replay
   }
+  throw new Error('Usage: node scripts/sermons.ts [sunday <timestamp> | video <url> [--regenerate]]')
 }
 
 function durationSeconds(video: Video) {
@@ -182,16 +179,13 @@ If unable to access the replay, return empty arrays and explain in summary.` },
   }
 }
 
-export async function prepareServices() {
+export async function prepareServices(...args: string[]) {
+  const replay = await selectReplay(args)
+  if (replay === null) return 'pending'
+  const regenerate = args[2] === '--regenerate'
+
   const ids = globSync(`${servicesDir}/*.json`).map(path => basename(path, '.json')).filter(id => videoId.test(id))
   const services: { id: string; title: string; date: string; duration: number }[] = []
-  const event = process.env.GITHUB_EVENT_NAME
-  const replay = await selectReplay(event)
-  if (replay === null) {
-    console.log('Sunday replay is not ready. Waiting for the next scheduled check.')
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'pending=true\n')
-    return
-  }
   const archive = await videos(ids.filter(id => id !== replay?.id))
   if (replay) archive.push(replay)
   for (const video of archive) {
@@ -210,8 +204,7 @@ export async function prepareServices() {
     const duration = durationSeconds(video)
     const path = `${servicesDir}/${id}.json`
     const saved = ids.includes(id)
-    const regenerate = event === 'workflow_dispatch' && id === replay?.id && process.env.REGENERATE === 'true'
-    const generate = !saved || regenerate
+    const generate = !saved || (regenerate && id === replay?.id)
     const service: unknown = generate ? await generateService(id, duration) : JSON.parse(readFileSync(path, 'utf8'))
     validateService(service, duration)
     if (generate) {
@@ -225,4 +218,7 @@ export async function prepareServices() {
   writeFileSync('.astro/services.json', JSON.stringify(services))
 }
 
-if (import.meta.main) await prepareServices()
+if (import.meta.main && await prepareServices(...process.argv.slice(2)) === 'pending') {
+  console.log('Sunday replay is not ready. Waiting for the next scheduled check.')
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'pending=true\n')
+}

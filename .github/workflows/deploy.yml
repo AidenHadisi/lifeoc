@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '30 15,17,20 * * 0'
+    - cron: '30 15,20 * * 0'
       timezone: America/Los_Angeles
     - cron: '17 8 * * 1'
       timezone: America/Los_Angeles
@@ -34,7 +34,7 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     env:
-      DAILY_VIDEOS: ${{ github.event.schedule == '17 16 * * *' }}
+      TASK: ${{ github.event.schedule == '17 16 * * *' && 'videos' || github.event_name }}
 
     steps:
       - name: Checkout
@@ -56,26 +56,34 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Prepare services
-        id: services
-        run: node scripts/sermons.ts
+      - name: Prepare media
+        id: media
         env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
+          GEMINI_API_KEY: ${{ (env.TASK == 'schedule' || env.TASK == 'workflow_dispatch') && secrets.GEMINI_API_KEY || '' }}
+          GH_TOKEN: ${{ env.TASK == 'schedule' && github.token || '' }}
           YOUTUBE_URL: ${{ inputs.youtube_url }}
-          REGENERATE: ${{ inputs.regenerate }}
-          GH_TOKEN: ${{ github.event_name == 'schedule' && env.DAILY_VIDEOS != 'true' && github.token || '' }}
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-          PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
-          GEMINI_API_KEY: ${{ github.event_name != 'push' && env.DAILY_VIDEOS != 'true' && secrets.GEMINI_API_KEY || '' }}
-
-      - name: Refresh videos
-        if: env.DAILY_VIDEOS == 'true'
-        run: node scripts/videos.ts
-        env:
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-          PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
+        run: |
+          case "$TASK" in
+            push)
+              node scripts/sermons.ts
+              ;;
+            videos)
+              node scripts/sermons.ts
+              node scripts/videos.ts
+              ;;
+            schedule)
+              created_at=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+              node scripts/sermons.ts sunday "$created_at"
+              ;;
+            workflow_dispatch)
+              node scripts/sermons.ts video "$YOUTUBE_URL" ${{ inputs.regenerate && '--regenerate' || '' }}
+              ;;
+          esac
 
       - name: Build
-        if: steps.services.outputs.pending != 'true'
+        if: steps.media.outputs.pending != 'true'
         run: pnpm build
         env:
           PUBLIC_GOOGLE_API_KEY: ${{ secrets.PUBLIC_GOOGLE_API_KEY }}
@@ -83,14 +91,14 @@ jobs:
           PUBLIC_FORMSPREE_ENDPOINT: ${{ secrets.PUBLIC_FORMSPREE_ENDPOINT }}
 
       - name: Save generated content
-        if: github.event_name != 'push' && steps.services.outputs.pending != 'true'
+        if: github.event_name != 'push' && steps.media.outputs.pending != 'true'
         run: |
           while IFS= read -r file; do
             id=$(basename "$file" .json)
             test -s "dist/videos/$id/index.html"
             git add -- "$file"
           done < <(git ls-files --modified --others --exclude-standard -- 'src/content/sermons/*.json')
-          if [[ "$DAILY_VIDEOS" == true ]]; then
+          if [[ "$TASK" == videos ]]; then
             git add -- src/data/videos.json
           fi
           if ! git diff --cached --quiet; then
@@ -99,7 +107,7 @@ jobs:
           fi
 
       - name: Deploy via FTP
-        if: steps.services.outputs.pending != 'true'
+        if: steps.media.outputs.pending != 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_HOST }}
