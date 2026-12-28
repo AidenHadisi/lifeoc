@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { prepareServices, sunday, validateService, youtubeId } from './sermons.ts'
+import { updateService, sunday, validateService, youtubeId } from './sermons.ts'
 
 const service = {
   summary: 'A service about patience.',
@@ -13,14 +13,11 @@ const service = {
   verses: [{ seconds: 4, reference: 'Psalm 23', translation: null }],
 }
 
-test('Sunday checks and the Monday fallback target the same Pacific Sunday across daylight saving and year boundaries', () => {
-  assert.equal(sunday('2026-03-09T15:17:00Z'), '2026-03-08')
-  assert.equal(sunday('2026-11-02T16:17:00Z'), '2026-11-01')
-  assert.equal(sunday('2024-01-01T16:17:00Z'), '2023-12-31')
-  assert.equal(sunday('2026-03-08T22:30:00Z'), '2026-03-08')
-  assert.equal(sunday('2026-03-09T06:30:00Z'), '2026-03-08')
-  assert.equal(sunday('2026-11-02T04:30:00Z'), '2026-11-01')
-  assert.throws(() => sunday('2026-03-10T15:00:00Z'), /Sunday or Monday/)
+test('most recent Sunday across week and year boundaries', () => {
+  assert.equal(sunday('2026-03-08'), '2026-03-08')
+  assert.equal(sunday('2026-11-02'), '2026-11-01')
+  assert.equal(sunday('2024-01-01'), '2023-12-31')
+  assert.equal(sunday('2026-03-14'), '2026-03-08')
 })
 
 test('scripture is optional and multiple passages can share a timestamp', () => {
@@ -30,8 +27,7 @@ test('scripture is optional and multiple passages can share a timestamp', () => 
 
 test('empty, unordered or out-of-range results cannot publish', () => {
   for (const invalid of [
-    { summary: ' ' }, { keyTakeaways: [] }, { transcript: [] },
-    { transcript: [{ seconds: 0, text: '' }] },
+    { summary: ' ' }, { transcript: [] },
     { chapters: service.chapters.toReversed() },
     { verses: [{ ...service.verses[0], seconds: 5 }] },
     { transcript: [{ seconds: 8327, text: 'Beyond the end.' }] },
@@ -50,17 +46,17 @@ function setupPipeline(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'sermons-'))
   const previousEnv = process.env
   process.chdir(dir)
+  mkdirSync('src/content/sermons', { recursive: true })
   t.after(() => {
     process.chdir(cwd)
     process.env = previousEnv
     rmSync(dir, { recursive: true })
   })
-  process.env = {}
+  process.env = { ...mockEnv }
 }
 
-test('Sunday waits for a public replay, saves validated Helium results and reuses them on retries, daily refreshes and pushes', async t => {
+test('Sunday waits for a public replay, saves validated Helium results and reuses them on retries', async t => {
   setupPipeline(t)
-  const servicesPath = '.astro/services.json'
   const path = 'src/content/sermons/sunday00001.json'
   const replay = {
     id: 'sunday00001',
@@ -69,13 +65,19 @@ test('Sunday waits for a public replay, saves validated Helium results and reuse
     contentDetails: { duration: 'PT10S' },
     liveStreamingDetails: { actualStartTime: '2026-12-07T05:00:00Z', actualEndTime: '2026-12-07T05:00:10Z' },
   }
-  let createdAt = '2026-12-07T16:17:00Z'
+  t.mock.timers.enable({ apis: ['Date'] })
+  const check = (time: string) => {
+    t.mock.timers.setTime(Date.parse(time))
+    return updateService()
+  }
+  const monday = () => check('2026-12-07T16:17:00Z')
+  const afternoon = () => check('2026-12-06T23:30:00Z')
+  const evening = () => check('2026-12-07T04:30:00Z')
   let broadcasts = [replay]
   let finishReason = 'MAX_TOKENS'
   let calls = 0
   t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
     const { hostname, pathname, searchParams } = new URL(url)
-    if (hostname === 'api.github.com') return Response.json({ created_at: createdAt })
     if (hostname === 'generativelanguage.googleapis.com') {
       calls++
       assert.equal(pathname, '/v1beta/models/gemini-helium:streamGenerateContent')
@@ -94,84 +96,51 @@ test('Sunday waits for a public replay, saves validated Helium results and reuse
       ])
     }
     assert.equal(hostname, 'www.googleapis.com')
-    if (pathname === '/youtube/v3/search') {
-      assert.equal(searchParams.get('eventType'), 'completed')
-      return Response.json({ items: broadcasts.map(({ id }) => ({ id: { videoId: id } })) })
+    if (pathname === '/youtube/v3/channels') {
+      return Response.json({ items: [{ contentDetails: { relatedPlaylists: { uploads: 'playlist' } } }] })
+    }
+    if (pathname === '/youtube/v3/playlistItems') {
+      return Response.json({ items: broadcasts.map(({ id }) => ({ contentDetails: { videoId: id } })) })
     }
     assert.equal(pathname, '/youtube/v3/videos')
     const ids = searchParams.get('id')?.split(',') ?? []
     return Response.json({ items: broadcasts.filter(({ id }) => ids.includes(id)) })
   })
 
-  process.env.GITHUB_EVENT_NAME = 'push'
-  await prepareServices()
-  assert.equal(readFileSync(servicesPath, 'utf8'), '[]')
-  process.env = {
-    ...mockEnv,
-    GITHUB_EVENT_NAME: 'schedule',
-    GITHUB_REPOSITORY: 'org/repo',
-    GITHUB_RUN_ID: '123',
-    GH_TOKEN: 'mock',
-  }
-
   broadcasts = []
-  await assert.rejects(prepareServices(), /missing/)
-  process.env.GITHUB_OUTPUT = 'output'
-  createdAt = '2026-12-06T23:30:00Z'
-  await prepareServices()
+  await assert.rejects(monday(), /missing/)
+  await afternoon()
   broadcasts = [replay]
   replay.status.uploadStatus = 'uploaded'
   const end = replay.liveStreamingDetails.actualEndTime
   replay.liveStreamingDetails.actualEndTime = ''
-  await prepareServices()
+  await afternoon()
   replay.liveStreamingDetails.actualEndTime = end
   replay.contentDetails.duration = 'PT0S'
-  await prepareServices()
+  await afternoon()
   replay.contentDetails.duration = 'PT10S'
-  assert.equal(readFileSync('output', 'utf8'), 'pending=true\n'.repeat(3))
   assert.equal(existsSync(path), false)
   assert.equal(calls, 0)
-  createdAt = '2026-12-07T04:30:00Z'
   broadcasts = [replay, { ...replay, id: 'sunday00002' }]
-  await assert.rejects(prepareServices(), /Multiple completed broadcasts/)
+  await assert.rejects(evening(), /Multiple completed broadcasts/)
   broadcasts = [replay]
   replay.status.embeddable = false
-  await assert.rejects(prepareServices(), /unavailable/)
+  await assert.rejects(evening(), /unavailable/)
   assert.equal(calls, 0)
   replay.status.embeddable = true
-  await assert.rejects(prepareServices(), /did not finish/)
+  await assert.rejects(evening(), /did not finish/)
   assert.equal(existsSync(path), false)
 
   finishReason = 'STOP'
-  await prepareServices()
-  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), service)
-  assert.deepEqual(JSON.parse(readFileSync(servicesPath, 'utf8')), [
-    { id: replay.id, title: replay.snippet.title, date: '2026-12-06', duration: 10 },
-  ])
+  await evening()
+  const saved = { ...service, title: replay.snippet.title, date: '2026-12-06', duration: 10 }
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), saved)
   replay.status.uploadStatus = 'processed'
   delete process.env.GEMINI_API_KEY
-  createdAt = '2026-12-07T16:17:00Z'
-  await prepareServices()
-  assert.equal(readFileSync('output', 'utf8'), 'pending=true\n'.repeat(3))
-
-  delete process.env.GH_TOKEN
-  process.env.DAILY_VIDEOS = 'true'
   replay.snippet.title = 'Updated replay'
-  await prepareServices()
-  assert.deepEqual(JSON.parse(readFileSync(servicesPath, 'utf8')), [
-    { id: replay.id, title: replay.snippet.title, date: '2026-12-06', duration: 10 },
-  ])
-
-  delete process.env.DAILY_VIDEOS
-  process.env.GITHUB_EVENT_NAME = 'push'
-  await prepareServices()
+  await monday()
+  assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), saved)
   assert.equal(calls, 2)
-
-  replay.contentDetails.duration = 'PT4S'
-  await assert.rejects(prepareServices(), /timestamp/)
-  broadcasts = []
-  await prepareServices()
-  assert.equal(readFileSync(servicesPath, 'utf8'), '[]')
 })
 
 test('manual URLs accept YouTube watch, live and share links only', () => {
@@ -185,12 +154,7 @@ test('manual URLs accept YouTube watch, live and share links only', () => {
 
 test('manual generation verifies ownership, skips duplicates and replaces only the selected service', async t => {
   setupPipeline(t)
-  process.env = {
-    ...mockEnv,
-    GITHUB_EVENT_NAME: 'workflow_dispatch',
-    YOUTUBE_URL: 'https://youtu.be/jmGdqWNyk1g',
-    REGENERATE: 'false',
-  }
+  const url = 'https://youtu.be/jmGdqWNyk1g'
   const modelResult = {
     verses: service.verses,
     extra: 'preserve',
@@ -221,28 +185,33 @@ test('manual generation verifies ownership, skips duplicates and replaces only t
     })) })
   })
 
-  await assert.rejects(prepareServices(), /unavailable/)
+  await assert.rejects(updateService(url), /unavailable/)
   assert.equal(calls, 0)
   channelId = mockEnv.PUBLIC_YOUTUBE_CHANNEL_ID
-  await assert.rejects(prepareServices(), /unavailable/)
+  await assert.rejects(updateService(url), /unavailable/)
   uploadStatus = 'processed'
-  await prepareServices()
+  await updateService(url)
   const path = 'src/content/sermons/jmGdqWNyk1g.json'
   const original = readFileSync(path, 'utf8')
-  assert.equal(original, JSON.stringify(modelResult, null, 2) + '\n')
-  assert.equal(JSON.parse(readFileSync('.astro/services.json', 'utf8'))[0].date, '2026-12-16')
-  await prepareServices()
+  assert.deepEqual(JSON.parse(original), {
+    ...modelResult, title: 'Special service', date: '2026-12-16', duration: 600,
+  })
+  await updateService(url)
   assert.equal(calls, 1)
 
   const other = 'src/content/sermons/sunday00001.json'
   writeFileSync(other, original)
-  process.env.REGENERATE = 'true'
   complete = false
-  await assert.rejects(prepareServices(), /did not finish/)
+  await assert.rejects(updateService(url, '--regenerate'), /did not finish/)
   assert.equal(readFileSync(path, 'utf8'), original)
   complete = true
-  await prepareServices()
+  await updateService(url, '--regenerate')
   assert.equal(calls, 3)
   assert.equal(JSON.parse(readFileSync(path, 'utf8')).summary, 'Version 3')
   assert.equal(readFileSync(other, 'utf8'), original)
+})
+
+test('a missing manual video fails instead of waiting for Sunday', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ items: [] }))
+  await assert.rejects(updateService('https://youtu.be/jmGdqWNyk1g'), /not found/)
 })

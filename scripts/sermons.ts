@@ -1,7 +1,6 @@
-import { appendFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { existsSync, writeFileSync } from 'node:fs'
 
-import { env, request, videoId, videos, youtube, type Video } from './videos.ts'
+import { recentUploadIds, videos, type Video } from './videos.ts'
 
 interface Service {
   transcript: { seconds: number; text: string }[]
@@ -11,82 +10,36 @@ interface Service {
   verses: { seconds: number; reference: string; translation: string | null }[]
 }
 
+const videoId = /^[\w-]{11}$/
 const servicesDir = 'src/content/sermons'
 const pacific = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', dateStyle: 'short' })
 
 export function youtubeId(input: string) {
-  const url = new URL(input)
-  let id: string | null = null
-  if (url.hostname === 'youtu.be') {
-    id = url.pathname.slice(1)
-  } else if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)) {
-    id = url.pathname === '/watch' ? url.searchParams.get('v') : url.pathname.match(/^\/live\/([\w-]+)\/?$/)?.[1] ?? null
-  }
-  if (!['http:', 'https:'].includes(url.protocol) || !id || !videoId.test(id)) {
+  const { hostname, pathname, searchParams, protocol } = new URL(input)
+  const id = hostname === 'youtu.be' ? pathname.slice(1)
+    : pathname === '/watch' ? searchParams.get('v') : pathname.match(/^\/live\/([\w-]+)\/?$/)?.[1]
+  if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'].includes(hostname) ||
+    !['http:', 'https:'].includes(protocol) || !id || !videoId.test(id)) {
     throw new Error('Enter a YouTube watch, live or youtu.be URL')
   }
   return id
 }
 
-export function sunday(createdAt: string) {
-  const localDate = pacific.format(new Date(createdAt))
-  const date = new Date(localDate + 'T00:00:00Z')
-  if (date.getUTCDay() === 0) return localDate
-  if (date.getUTCDay() !== 1) throw new Error('Expected a Sunday or Monday run in Pacific time')
-  date.setUTCDate(date.getUTCDate() - 1)
+export function sunday(today: string) {
+  const date = new Date(today)
+  date.setUTCDate(date.getUTCDate() - date.getUTCDay())
   return date.toISOString().slice(0, 10)
 }
 
 async function findReplay(date: string) {
-  const ids = new Set<string>()
-  let pageToken: string | undefined
-  do {
-    const page = await youtube('search', {
-      part: 'snippet',
-      fields: 'nextPageToken,items(id/videoId)',
-      type: 'video',
-      eventType: 'completed',
-      order: 'date',
-      maxResults: '50',
-      channelId: env('PUBLIC_YOUTUBE_CHANNEL_ID'),
-      ...(pageToken && { pageToken }),
-    })
-    for (const item of page.items) ids.add(item.id.videoId)
-    pageToken = page.nextPageToken
-  } while (pageToken)
-
-  const matches = (await videos([...ids])).filter(video =>
+  const uploads = await videos(await recentUploadIds())
+  const matches = uploads.filter(video =>
+    video.liveStreamingDetails?.actualEndTime &&
     video.liveStreamingDetails?.actualStartTime &&
     pacific.format(new Date(video.liveStreamingDetails.actualStartTime)) === date,
   )
   if (matches.length > 1) throw new Error(`Multiple completed broadcasts match Pacific Sunday ${date}`)
   return matches[0]
-}
-
-async function selectReplay(event: string | undefined) {
-  if (process.env.DAILY_VIDEOS === 'true') return
-  if (event === 'workflow_dispatch') {
-    const id = youtubeId(env('YOUTUBE_URL'))
-    const [video] = await videos([id])
-    if (video?.id !== id) throw new Error('YouTube video not found')
-    return video
-  }
-  if (event === 'schedule') {
-    const { created_at } = await request(
-      `https://api.github.com/repos/${env('GITHUB_REPOSITORY')}/actions/runs/${env('GITHUB_RUN_ID')}`,
-      { headers: { Authorization: `Bearer ${env('GH_TOKEN')}` } },
-    )
-    const date = sunday(created_at)
-    const replay = await findReplay(date)
-    if (!replay || !replay.liveStreamingDetails?.actualEndTime ||
-        durationSeconds(replay) === 0) {
-      if (pacific.format(new Date(created_at)) !== date) {
-        throw new Error('Sunday replay is missing or still processing on Monday')
-      }
-      return null
-    }
-    return replay
-  }
 }
 
 function durationSeconds(video: Video) {
@@ -96,21 +49,11 @@ function durationSeconds(video: Video) {
   return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)
 }
 
-export function validateService(input: unknown, duration: number) {
-  const service = input as Partial<Service> | null
-  const nonempty = (value: unknown) => typeof value === 'string' && Boolean(value.trim())
-  if (!service || !nonempty(service.summary) || !Array.isArray(service.keyTakeaways) ||
-    !service.keyTakeaways.length || !service.keyTakeaways.every(nonempty) ||
-    !Array.isArray(service.transcript) || !service.transcript.length ||
-    !Array.isArray(service.chapters) || !service.chapters.length || !Array.isArray(service.verses)) {
-    throw new Error('Incomplete Sunday service')
-  }
-
+export function validateService(service: Service, duration: number) {
+  if (!service.transcript.length || !service.summary.trim()) throw new Error('Empty service')
   for (const entries of [service.transcript, service.chapters, service.verses]) {
     let previous = -1
-    for (const entry of entries) {
-      const seconds = entry?.seconds
-      // Multiple passages can be cited together.
+    for (const { seconds } of entries) {
       if (!Number.isInteger(seconds) || seconds < 0 || seconds >= duration ||
         seconds < previous || (seconds === previous && entries !== service.verses)) {
         throw new Error('Invalid or out-of-order replay timestamp')
@@ -118,41 +61,47 @@ export function validateService(input: unknown, duration: number) {
       previous = seconds
     }
   }
-  if (service.transcript.some(cue => !nonempty(cue.text)) ||
-    service.chapters.some(chapter => !nonempty(chapter.title)) ||
-    service.verses.some(verse => !nonempty(verse.reference) ||
-      (verse.translation !== null && !nonempty(verse.translation)))) {
-    throw new Error('Empty transcript, chapter or scripture entry')
-  }
 }
 
-function objectSchema(properties: Record<string, unknown>) {
-  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
-}
-
-async function generateService(id: string, duration: number): Promise<unknown> {
+async function generateService(id: string, duration: number): Promise<Service> {
   const text = { type: 'string' }
   const seconds = { type: 'integer' }
-  const schema = objectSchema({
-    transcript: { type: 'array', items: objectSchema({ seconds, text }) },
-    summary: text,
-    keyTakeaways: { type: 'array', items: text },
-    chapters: { type: 'array', items: objectSchema({ seconds, title: text }) },
-    verses: {
-      type: 'array',
-      items: objectSchema({ seconds, reference: text, translation: { type: ['string', 'null'] } }),
+  const schema = {
+    type: 'object',
+    required: ['transcript', 'summary', 'keyTakeaways', 'chapters', 'verses'],
+    additionalProperties: false,
+    properties: {
+      transcript: {
+        type: 'array',
+        items: {
+          type: 'object', properties: { seconds, text },
+          required: ['seconds', 'text'], additionalProperties: false,
+        },
+      },
+      summary: text,
+      keyTakeaways: { type: 'array', items: text },
+      chapters: {
+        type: 'array',
+        items: {
+          type: 'object', properties: { seconds, title: text },
+          required: ['seconds', 'title'], additionalProperties: false,
+        },
+      },
+      verses: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { seconds, reference: text, translation: { type: ['string', 'null'] } },
+          required: ['seconds', 'reference', 'translation'], additionalProperties: false,
+        },
+      },
     },
-  })
+  }
 
   // Without alt=sse the streamed response is a JSON array of chunks.
-  const chunks: {
-    candidates?: {
-      finishReason?: string
-      content?: { parts?: { thought?: boolean; text?: string }[] }
-    }[]
-  }[] = await request('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent', {
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent', {
     method: 'POST',
-    headers: { 'x-goog-api-key': env('GEMINI_API_KEY'), 'Content-Type': 'application/json' },
+    headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY!, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       contents: [{
         parts: [
@@ -170,59 +119,54 @@ If unable to access the replay, return empty arrays and explain in summary.` },
     }),
   })
 
+  if (!response.ok) throw new Error(`Gemini HTTP ${response.status}`)
+  const chunks: {
+    candidates?: {
+      finishReason?: string
+      content?: { parts?: { thought?: boolean; text?: string }[] }
+    }[]
+  }[] = await response.json()
   if (chunks.at(-1)?.candidates?.[0]?.finishReason !== 'STOP') {
     throw new Error('Helium did not finish the service')
   }
   const output = chunks.flatMap(chunk => chunk.candidates?.[0]?.content?.parts ?? [])
     .filter(part => !part.thought).map(part => part.text).join('')
-  try {
-    return JSON.parse(output)
-  } catch {
-    throw new Error('Invalid Helium service JSON')
-  }
+  return JSON.parse(output)
 }
 
-export async function prepareServices() {
-  const ids = globSync(`${servicesDir}/*.json`).map(path => basename(path, '.json')).filter(id => videoId.test(id))
-  const services: { id: string; title: string; date: string; duration: number }[] = []
-  const event = process.env.GITHUB_EVENT_NAME
-  const replay = await selectReplay(event)
-  if (replay === null) {
+export async function updateService(url?: string, flag?: string) {
+  const today = pacific.format(new Date())
+  const date = sunday(today)
+  const video = url ? (await videos([youtubeId(url)]))[0] : await findReplay(date)
+  const duration = video ? durationSeconds(video) : 0
+  if (!video || !duration) {
+    if (url) throw new Error('YouTube video not found or still processing')
+    if (date !== today) throw new Error('Sunday replay is missing or still processing')
     console.log('Sunday replay is not ready. Waiting for the next scheduled check.')
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'pending=true\n')
     return
   }
-  const archive = await videos(ids.filter(id => id !== replay?.id))
-  if (replay) archive.push(replay)
-  for (const video of archive) {
-    const { id, snippet, status, liveStreamingDetails } = video
-    const start = liveStreamingDetails ? liveStreamingDetails.actualStartTime : snippet.publishedAt
-    // YouTube can leave playable, ended broadcasts marked "uploaded" for hours.
-    const ready = status.uploadStatus === 'processed' ||
-      (status.uploadStatus === 'uploaded' && liveStreamingDetails?.actualEndTime && durationSeconds(video) > 0)
-    if (!videoId.test(id) || snippet.channelId !== env('PUBLIC_YOUTUBE_CHANNEL_ID') ||
-      status.privacyStatus !== 'public' || !status.embeddable || !ready ||
-      !start || (liveStreamingDetails ? !liveStreamingDetails.actualEndTime : snippet.liveBroadcastContent !== 'none')) {
-      if (id === replay?.id) throw new Error('Service unavailable. Choose a public, embeddable Life OC video that is ready for playback.')
-      continue
-    }
 
-    const duration = durationSeconds(video)
-    const path = `${servicesDir}/${id}.json`
-    const saved = ids.includes(id)
-    const regenerate = event === 'workflow_dispatch' && id === replay?.id && process.env.REGENERATE === 'true'
-    const generate = !saved || regenerate
-    const service: unknown = generate ? await generateService(id, duration) : JSON.parse(readFileSync(path, 'utf8'))
-    validateService(service, duration)
-    if (generate) {
-      mkdirSync(servicesDir, { recursive: true })
-      writeFileSync(path, JSON.stringify(service, null, 2) + '\n', { flag: saved ? 'w' : 'wx' })
-    }
-    services.push({ id, title: snippet.title, date: pacific.format(new Date(start)), duration })
+  const { id, snippet, status, liveStreamingDetails: live } = video
+  const path = `${servicesDir}/${id}.json`
+  if (existsSync(path) && flag !== '--regenerate') {
+    console.log('Service already generated')
+    return
   }
 
-  mkdirSync('.astro', { recursive: true })
-  writeFileSync('.astro/services.json', JSON.stringify(services))
+  // Ended broadcasts can remain marked "uploaded" for hours.
+  const ready = live
+    ? live.actualEndTime && ['processed', 'uploaded'].includes(status.uploadStatus)
+    : snippet.liveBroadcastContent === 'none' && status.uploadStatus === 'processed'
+  const start = live ? live.actualStartTime : snippet.publishedAt
+  if (snippet.channelId !== process.env.PUBLIC_YOUTUBE_CHANNEL_ID || status.privacyStatus !== 'public' ||
+    !status.embeddable || !ready || !start) {
+    throw new Error('Service unavailable. Choose a public, embeddable Life OC replay.')
+  }
+
+  const notes = await generateService(id, duration)
+  validateService(notes, duration)
+  const service = { ...notes, title: snippet.title, date: pacific.format(new Date(start)), duration }
+  writeFileSync(path, JSON.stringify(service, null, 2) + '\n')
 }
 
-if (import.meta.main) await prepareServices()
+if (import.meta.main) await updateService(...process.argv.slice(2))

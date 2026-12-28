@@ -1,27 +1,12 @@
-# .github/workflows/deploy.yml
 name: Deploy to Hostinger
 
 on:
   push:
-    branches:
-      - main
-  workflow_dispatch:
-    inputs:
-      youtube_url:
-        description: YouTube URL of the Life OC service
-        type: string
-        required: true
-      regenerate:
-        description: Regenerate existing sermon
-        type: boolean
-        default: false
-  schedule:
-    - cron: '30 15,17,20 * * 0'
-      timezone: America/Los_Angeles
-    - cron: '17 8 * * 1'
-      timezone: America/Los_Angeles
-    - cron: '17 16 * * *'
-      timezone: America/Los_Angeles
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
 
 concurrency:
   group: hostinger
@@ -29,13 +14,7 @@ concurrency:
 
 jobs:
   deploy:
-    permissions:
-      actions: read
-      contents: write
     runs-on: ubuntu-latest
-    env:
-      DAILY_VIDEOS: ${{ github.event.schedule == '17 16 * * *' }}
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -56,50 +35,21 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Prepare services
-        id: services
-        run: node scripts/sermons.ts
-        env:
-          YOUTUBE_URL: ${{ inputs.youtube_url }}
-          REGENERATE: ${{ inputs.regenerate }}
-          GH_TOKEN: ${{ github.event_name == 'schedule' && env.DAILY_VIDEOS != 'true' && github.token || '' }}
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-          PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
-          GEMINI_API_KEY: ${{ github.event_name != 'push' && env.DAILY_VIDEOS != 'true' && secrets.GEMINI_API_KEY || '' }}
-
-      - name: Refresh videos
-        if: env.DAILY_VIDEOS == 'true'
-        run: node scripts/videos.ts
-        env:
-          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
-          PUBLIC_YOUTUBE_CHANNEL_ID: ${{ secrets.PUBLIC_YOUTUBE_CHANNEL_ID }}
-
       - name: Build
-        if: steps.services.outputs.pending != 'true'
         run: pnpm build
         env:
           PUBLIC_GOOGLE_API_KEY: ${{ secrets.PUBLIC_GOOGLE_API_KEY }}
           PUBLIC_GOOGLE_CALENDAR_ID: ${{ secrets.PUBLIC_GOOGLE_CALENDAR_ID }}
           PUBLIC_FORMSPREE_ENDPOINT: ${{ secrets.PUBLIC_FORMSPREE_ENDPOINT }}
 
-      - name: Save generated content
-        if: github.event_name != 'push' && steps.services.outputs.pending != 'true'
+      - name: Verify service pages
         run: |
-          while IFS= read -r file; do
+          for file in src/content/sermons/*.json; do
             id=$(basename "$file" .json)
             test -s "dist/videos/$id/index.html"
-            git add -- "$file"
-          done < <(git ls-files --modified --others --exclude-standard -- 'src/content/sermons/*.json')
-          if [[ "$DAILY_VIDEOS" == true ]]; then
-            git add -- src/data/videos.json
-          fi
-          if ! git diff --cached --quiet; then
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish video updates"
-            git push origin HEAD:main
-          fi
+          done
 
       - name: Deploy via FTP
-        if: steps.services.outputs.pending != 'true'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_HOST }}
